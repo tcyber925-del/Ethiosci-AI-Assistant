@@ -15,7 +15,7 @@
 - Every frame is a pure function of time: video code must never use `requestAnimationFrame`, `Date.now()`, or unseeded randomness inside `seek(t)` (rAF is allowed ONLY in the preview Play loop, which merely calls `seek`).
 - All copy and numbers come verbatim from `motion/brand.md` — no invented stats, claims, or testimonials.
 - Brand: product name `EthioSci`; legacy `ethiobio_*` identifiers appear only where factually required (`@ethiobio_bot`).
-- Colors: paper `#FAFAFA`, teal accent `#14B8A6` (dark teal `#0D9488`), ink `#0C0F0E` (dark video canvas), focus `#0EA5E9`, error `#EF4444`.
+- Colors: paper `#FAFAFA`, teal accent `#14B8A6` (dark teal `#0D9488`), ink `#0C0F0E` (dark video canvas), focus `#0284C7`, error `#DC2626`.
 - Amharic renders in Noto Sans Ethiopic and animates whole-word — never letter-split Ethiopic glyphs.
 - Renders are offline: no CDN/font/network fetches at render time; fonts bundled locally.
 - Output MP4: H.264, `yuv420p`, CRF 18, default 1920×1080 @ 30 fps; v1 is silent (the `audio` config field is parsed and muxed only if present).
@@ -1480,8 +1480,8 @@ stats, testimonials, or promises.**
 | teal | `#14B8A6` | primary accent, highlights, wordmark |
 | teal-dark | `#0D9488` | hover / pressed / secondary accent |
 | ink | `#0C0F0E` | dark video canvas, text on paper |
-| focus | `#0EA5E9` | focus rings only (sparingly) |
-| error | `#EF4444` | error states only — never decoration |
+| focus | `#0284C7` | focus rings only (sparingly); replaced `#0EA5E9` (failed WCAG, 2.66:1) |
+| error | `#DC2626` | error states only — never decoration; replaced `#EF4444` |
 
 ## Fonts
 
