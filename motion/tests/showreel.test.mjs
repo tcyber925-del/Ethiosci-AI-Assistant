@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../scripts/lib/config.mjs';
@@ -20,6 +20,13 @@ test('showreel config: 1920x1080 @ 30fps, 15s', () => {
   assert.equal(cfg.height, 1080);
   assert.equal(cfg.fps, 30);
   assert.equal(cfg.durationSec, 15);
+});
+
+test('showreel ships a music bed: audio field declared, asset on disk', () => {
+  const cfg = loadConfig(PROD);
+  assert.equal(cfg.audio, 'music.mp3', 'video.json must declare the music bed');
+  assert.ok(cfg.audioPath, 'audio path must resolve from video.json');
+  assert.ok(existsSync(cfg.audioPath), `music bed missing on disk: ${cfg.audioPath}`);
 });
 
 test('showreel uses only brand.md copy — required present, banned absent', () => {
