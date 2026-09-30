@@ -681,7 +681,7 @@ const TEAL_D = '#0D9488';
 // ---- easings (named curves from MOTION.md) ---------------------------------
 const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
 const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
-// MOTION.md "Motion on twos": quantize time to 24fps-steps (15 slots/sec).
+// MOTION.md "Motion on twos": hold every change for 2 frames (15 slots/sec).
 function onTwos(t) { return Math.floor(t * 15) / 15; }
 
 /** Normalized progress of [t0,t1] at time t, clamped to [0,1]. */
