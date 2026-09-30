@@ -10,7 +10,7 @@ Read `brand.md` (facts) and `MOTION.md` (style) before writing any frame.
 Node 24+, FFmpeg, Chrome or Chromium, and the motion skills:
 
 ```bash
-npx skills add charlie947/motion-graphics-skills   # installs into agent/skills/
+npx skills add charlie947/motion-graphics-skills   # refresh source; vendored copy lives in agent/skills/
 cd motion && npm install && npm run fonts          # once per clone
 ```
 

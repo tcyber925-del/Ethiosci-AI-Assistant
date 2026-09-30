@@ -1696,7 +1696,7 @@ Read `brand.md` (facts) and `MOTION.md` (style) before writing any frame.
 Node 24+, FFmpeg, Chrome or Chromium, and the motion skills:
 
 ```bash
-npx skills add charlie947/motion-graphics-skills   # installs into agent/skills/
+npx skills add charlie947/motion-graphics-skills   # refresh source; vendored copy lives in agent/skills/
 cd motion && npm install && npm run fonts          # once per clone
 ```
 
@@ -1818,7 +1818,7 @@ git commit -m "docs(motion): workflow doc and agent discoverability hooks"
 - Test: `motion/tests/skills.test.mjs`
 
 **Interfaces:**
-- Consumes: `npx skills` CLI (project scope — installs land in `agent/skills/`, tracked in `skills-lock.json`).
+- Consumes: `npx skills` CLI (project scope — CLI writes `.agents/skills/` + `skills-lock.json`; vendored copies land in `agent/skills/` per spec §109, via the brief's copy fallback if the CLI target differs).
 - Produces: motion skills available to every future session.
 
 - [ ] **Step 1: Write the failing test**
