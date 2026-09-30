@@ -245,7 +245,7 @@ test('ffmpegArgs builds image2pipe h264 yuv420p command', () => {
   assert.ok(args.includes('yuv420p'));
   assert.ok(args.includes('18')); // crf
   assert.equal(args.at(-1), cfg.outPath);
-  assert.ok(!args.includes('-i')); // no audio input
+  assert.equal(args.filter((a) => a === '-i').length, 1); // exactly one input: video pipe, no audio
 });
 
 test('ffmpegArgs adds audio input and aac when audio configured', () => {
