@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, cpSync, rmSync, readFileSync } from 'node:fs';
+import {
+  existsSync, mkdtempSync, cpSync, rmSync, readFileSync,
+  mkdirSync, writeFileSync, chmodSync,
+} from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +24,23 @@ function ffprobe(file, entry) {
 function withFixture(name) {
   const dir = mkdtempSync(join(tmpdir(), 'motion-render-'));
   cpSync(join(FIXTURES, name), join(dir, name), { recursive: true });
+  return dir;
+}
+
+/** Copy the tiny fixture as production `tiny`, with video.json overrides. */
+function tempVideo({ json = {} } = {}) {
+  const dir = withFixture('tiny');
+  const videoJson = join(dir, 'tiny', 'video.json');
+  const merged = { ...JSON.parse(readFileSync(videoJson, 'utf8')), ...json };
+  writeFileSync(videoJson, JSON.stringify(merged));
+  // Keep window.DURATION in sync so the determinism gate passes and the
+  // test reaches the ffmpeg spawn (otherwise it rejects with duration mismatch).
+  const htmlPath = join(dir, 'tiny', 'index.html');
+  const html = readFileSync(htmlPath, 'utf8').replace(
+    /window\.DURATION = [^;]+;/,
+    `window.DURATION = ${merged.durationSec};`,
+  );
+  writeFileSync(htmlPath, html);
   return dir;
 }
 
@@ -75,6 +95,41 @@ test('--frames writes QA stills at the requested indices', async () => {
     }
     assert.ok(!existsSync(join(dir, 'tiny', 'out', 'tiny.mp4')), '--frames must not encode video');
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('renderVideo rejects cleanly when ffmpeg is missing', async () => {
+  const dir = tempVideo({ json: { durationSec: 0.5 } });
+  const savedPath = process.env.PATH;
+  process.env.PATH = '/nonexistent-bin'; // no ffmpeg on PATH
+  try {
+    await assert.rejects(
+      () => renderVideo('tiny', { rootDir: dir }),
+      /ffmpeg not found/,
+    );
+  } finally {
+    process.env.PATH = savedPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('renderVideo reports ffmpeg death mid-encode instead of hanging', async () => {
+  const dir = tempVideo({ json: { durationSec: 2 } }); // 60 frames — enough to outlive the child
+  const binDir = join(dir, 'fakebin');
+  mkdirSync(binDir, { recursive: true });
+  const fake = join(binDir, 'ffmpeg');
+  writeFileSync(fake, '#!/bin/sh\necho "simulated failure" >&2\nexit 3\n');
+  chmodSync(fake, 0o755);
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${savedPath}`;
+  try {
+    await assert.rejects(
+      () => renderVideo('tiny', { rootDir: dir }),
+      /ffmpeg exited 3[\s\S]*simulated failure/,
+    );
+  } finally {
+    process.env.PATH = savedPath;
     rmSync(dir, { recursive: true, force: true });
   }
 });

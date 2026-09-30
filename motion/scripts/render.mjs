@@ -62,21 +62,52 @@ export async function renderVideo(name, { rootDir = MOTION_ROOT, only = null, pr
       stdio: ['pipe', 'ignore', 'pipe'],
     });
     let ffErr = '';
+    let ffSpawnErr = null;
+    let ffClosed = false;
+    // 'error' (e.g. ENOENT) must reject via the normal path, not crash the process.
+    ff.on('error', (err) => { ffSpawnErr = err; });
+    const ffClosedPromise = new Promise((r) => ff.once('close', (code) => {
+      ffClosed = true;
+      r(code);
+    }));
     ff.stderr.on('data', (chunk) => { ffErr += chunk; });
+    // Deviation from plan (report: task-5 round 1): dieErr() results must carry
+    // isFfmpegDeath too — the drain-race throw (line ~98) beats stdin's EPIPE
+    // 'error' event, and without the flag line 115 throws the generic
+    // "exited during encode" message instead of the exit-code message the
+    // mid-encode-death test expects ("ffmpeg exited 3 … simulated failure").
+    const dieErr = () => {
+      const err = new Error(
+        ffSpawnErr
+          ? `ffmpeg not found: ${ffSpawnErr.message}`
+          : `ffmpeg exited during encode:\n${ffErr.slice(-2000)}`,
+      );
+      err.isFfmpegDeath = true;
+      return err;
+    };
 
     const writeError = await new Promise((resolvePromise) => {
       let settled = null;
-      ff.stdin.on('error', (err) => { settled = settled ?? err; });
+      ff.stdin.on('error', (err) => {
+        err.isFfmpegDeath = true; // EPIPE etc: consumer gone, not a seek bug
+        settled = settled ?? err;
+      });
       (async () => {
         try {
           for (let i = 0; i < total; i++) {
+            if (ffClosed || ffSpawnErr) throw dieErr();
             await seekTo(page, i / cfg.fps);
             const buf = await screenshotPNG(page);
             if (!ff.stdin.write(buf)) {
-              await new Promise((r) => ff.stdin.once('drain', r)); // backpressure
+              // backpressure — but never wait forever if ffmpeg already died
+              await Promise.race([
+                new Promise((r) => ff.stdin.once('drain', r)),
+                ffClosedPromise,
+              ]);
+              if (ffClosed) throw dieErr();
             }
           }
-          ff.stdin.end();
+          if (!ffClosed) ff.stdin.end();
         } catch (err) {
           ff.stdin.destroy();
           settled = settled ?? err;
@@ -86,11 +117,13 @@ export async function renderVideo(name, { rootDir = MOTION_ROOT, only = null, pr
       })();
     });
 
-    const code = await new Promise((r) => ff.on('close', r));
+    const code = await ffClosedPromise;
     await page.close();
 
-    if (writeError) throw writeError;
+    if (ffSpawnErr) throw new Error(`ffmpeg not found: ${ffSpawnErr.message}`);
+    if (writeError && !writeError.isFfmpegDeath) throw writeError;
     if (code !== 0) throw new Error(`ffmpeg exited ${code}:\n${ffErr.slice(-2000)}`);
+    if (writeError) throw writeError;
 
     console.log(`rendered ${total} frames -> ${cfg.outPath}`);
     return { frames: total, outPath: cfg.outPath, pngs: [] };
