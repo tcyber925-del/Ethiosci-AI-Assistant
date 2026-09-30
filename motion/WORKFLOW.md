@@ -60,7 +60,7 @@ node scripts/render.mjs <name> --frames 0,30,90        # QA stills, no encode
 node scripts/render.mjs <name> --preview               # seek every frame, no encode
 ```
 
-Verify: `ffprobe -v error -show_entries format=duration -of csv=p=0 out/<name>.mp4`
+Verify: `ffprobe -v error -show_entries format=duration -of csv=p=0 videos/<name>/out/<name>.mp4`
 
 ### 6. Polish & variants
 
