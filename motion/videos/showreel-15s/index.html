@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EthioSci showreel 15s</title>
+<!--
+  EthioSci motion template — every frame is a pure function of time.
+
+  CONTRACT (render.mjs depends on it):
+    window.DURATION  total duration in seconds (must match video.json durationSec)
+    window.seek(t)   draws the frame at time t (seconds). MUST be a pure function
+                     of time: no requestAnimationFrame, no Date.now(), no unseeded
+                     randomness. rAF is allowed only in the Play preview loop
+                     below, which merely calls seek(t).
+  Preview: open this file in a browser. Play/Replay drive seek(t) locally.
+-->
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/inter-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'Inter'; src: url('fonts/inter-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: block; }
+  @font-face { font-family: 'Anton'; src: url('fonts/anton-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'Spectral'; src: url('fonts/spectral-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'Noto Sans Ethiopic'; src: url('fonts/noto-sans-ethiopic-ethiopic-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+
+  html, body { margin: 0; height: 100%; background: #1a1a1a; overflow: hidden; }
+  #stage {
+    position: absolute; inset: 0; margin: auto;
+    width: 1920px; height: 1080px;
+    transform-origin: center center;
+    background: #0C0F0E;
+  }
+  #controls {
+    position: fixed; left: 16px; bottom: 16px; z-index: 10;
+    display: flex; gap: 8px; align-items: center;
+    font: 14px/1 system-ui, sans-serif;
+  }
+  #controls button {
+    padding: 8px 16px; border: 1px solid #14B8A6; border-radius: 6px;
+    background: rgba(12, 15, 14, 0.85); color: #14B8A6; cursor: pointer;
+  }
+  #t { color: #6B7280; padding: 8px; font-variant-numeric: tabular-nums; }
+  /* QA deviation (task-10): the template ships #controls visible, but Play/Replay
+     chrome would be burned into every rendered frame (non-palette #6B7280 +
+     system-ui — fails MOTION.md QA checklist items 2 and 6). Markup/JS unchanged;
+     hover the bottom-left corner in a browser preview to reveal them. Headless
+     capture never hovers, so frames stay clean. */
+  #controls { opacity: 0; }
+  #controls:hover, #controls:focus-within { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
+<div id="controls">
+  <button id="play">Play</button>
+  <button id="replay">Replay</button>
+  <span id="t">0.00s</span>
+</div>
+
+<script>
+'use strict';
+
+window.DURATION = 15; // must match video.json durationSec
+
+// ---- palette + easings (MOTION.md) -----------------------------------------
+const INK = '#0C0F0E';
+const PAPER = '#FAFAFA';
+const TEAL = '#14B8A6';
+
+const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+function span(t, t0, t1) { return Math.min(1, Math.max(0, (t - t0) / (t1 - t0))); }
+/** Motion on twos: quantize to 1/15 s so each change holds 2 frames at 30fps. */
+function onTwos(t) { return Math.floor(t * 15) / 15; }
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+function clear() { ctx.fillStyle = INK; ctx.fillRect(0, 0, 1920, 1080); }
+
+function text(str, { x, y, size, font = 'Inter', weight = 400, color = PAPER, align = 'center', alpha = 1 }) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.font = `${weight} ${size}px ${font}, sans-serif`;
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+
+// ---- Scene 1: 0.0–2.5s — wordmark assembles --------------------------------
+function scene1(lt) {
+  clear();
+  const chars = [...'ETHIOSCI'];
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '400 190px Anton, Impact, sans-serif';
+  const gap = 8;
+  const widths = chars.map((ch) => ctx.measureText(ch).width);
+  const total = widths.reduce((a, b) => a + b, 0) + gap * (chars.length - 1);
+  let cx = 960 - total / 2;
+  chars.forEach((ch, i) => {
+    const p = easeOutExpo(span(lt, 0.1 + i * 0.1, 0.8 + i * 0.1));
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, p * 1.6);
+    ctx.fillStyle = (i === 0 || i === chars.length - 1) ? TEAL : PAPER;
+    ctx.fillText(ch, cx + widths[i] / 2, 540 + (1 - p) * 100);
+    ctx.restore();
+    cx += widths[i] + gap;
+  });
+  ctx.restore();
+  const sw = easeOutExpo(span(lt, 1.0, 1.9));
+  ctx.fillStyle = TEAL;
+  ctx.fillRect(960 - 430 * sw, 690, 860 * sw, 10);
+  text('Science learning for Ethiopian Grades 7–12', {
+    x: 960, y: 775, size: 44, font: 'Spectral',
+    alpha: easeOutExpo(span(lt, 1.6, 2.3)),
+  });
+}
+
+// ---- Scene 2: 2.5–5.5s — four subject beats --------------------------------
+const SUBJECTS = ['BIOLOGY', 'CHEMISTRY', 'PHYSICS', 'MATHEMATICS'];
+function scene2(lt) {
+  clear();
+  const slot = Math.min(3, Math.floor(lt / 0.75));
+  const slotT = lt - slot * 0.75;
+  const p = easeInOutCubic(span(slotT, 0, 0.45));
+  const alpha = p * (1 - span(slotT, 0.6, 0.75));
+  const cx = 960;
+  const cy = 470;
+  const size = 300 * (0.6 + 0.4 * p);
+  const morph = easeInOutCubic(span(slotT, 0.1, 0.55));
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = TEAL;
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  if (morph < 0.5) {
+    ctx.rect(cx - size / 2, cy - size / 2, size, size);
+  } else {
+    ctx.arc(cx, cy, size / 2, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+  ctx.restore();
+  text(SUBJECTS[slot], { x: cx, y: cy + 270, size: 92, font: 'Anton', alpha });
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = i === slot ? TEAL : 'rgba(250,250,250,0.25)';
+    ctx.fillRect(660 + i * 160, 940, 140, 6);
+  }
+}
+
+// ---- Scene 3: 5.5–8.0s — grades + Amharic ---------------------------------
+function scene3(lt) {
+  clear();
+  text('GRADES 7–12', {
+    x: 960, y: 430, size: 150, font: 'Anton',
+    alpha: easeOutExpo(span(lt, 0.1, 0.9)),
+  });
+  const bw = easeInOutCubic(span(lt, 0.7, 1.4));
+  ctx.fillStyle = TEAL;
+  ctx.fillRect(960 - 700 * bw, 560, 1400 * bw, 150);
+  // Amharic reveals WHOLE-WORD — never letter-split (MOTION.md)
+  const p2 = easeOutExpo(span(lt, 1.1, 1.8));
+  ctx.save();
+  ctx.globalAlpha = p2;
+  ctx.fillStyle = INK;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '400 72px "Noto Sans Ethiopic", sans-serif';
+  ctx.fillText('በአማርኛ እና በእንግሊዝኛ', 960, 635 + (1 - p2) * 20);
+  ctx.restore();
+}
+
+// ---- Scene 4: 8.0–11.5s — three hard-cut pillars ---------------------------
+const PILLARS = [
+  { n: '01', s: 'Textbook answers with citations' },
+  { n: '02', s: 'Adaptive quizzes' },
+  { n: '03', s: 'Lesson-plan copilot' },
+];
+function scene4(lt) {
+  clear();
+  PILLARS.forEach((item, i) => {
+    const t0 = 0.25 + i * 1.0;
+    if (lt < t0) return; // hard cut
+    const y = 340 + i * 200;
+    text(item.n, { x: 560, y, size: 44, font: 'JetBrains Mono', color: TEAL, align: 'right' });
+    text(item.s, { x: 620, y, size: 76, weight: 700, align: 'left' });
+    ctx.fillStyle = 'rgba(20,184,166,0.35)';
+    ctx.fillRect(560, y + 60, 800 * easeOutExpo(span(lt, t0, t0 + 0.6)), 3);
+  });
+  ctx.fillStyle = TEAL;
+  ctx.fillRect(0, 1070, 1920 * span(lt, 0, 3.5), 10);
+}
+
+// ---- Scene 5: 11.5–15.0s — end card (hold ≥1.5s) ---------------------------
+function scene5(lt) {
+  clear();
+  text('ETHIOSCI', { x: 960, y: 420, size: 170, font: 'Anton', color: TEAL, alpha: easeOutExpo(span(lt, 0.1, 0.8)) });
+  const sw = easeOutExpo(span(lt, 0.4, 1.0));
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(960 - 300 * sw, 530, 600 * sw, 6);
+  text('Free for learners', { x: 960, y: 610, size: 56, font: 'Spectral', alpha: easeOutExpo(span(lt, 0.7, 1.3)) });
+  text('ethiosci.app', { x: 960, y: 730, size: 48, font: 'JetBrains Mono', alpha: easeOutExpo(span(lt, 1.0, 1.5)) });
+  text('@ethiobio_bot on Telegram', { x: 960, y: 810, size: 40, color: 'rgba(250,250,250,0.7)', alpha: easeOutExpo(span(lt, 1.3, 1.9)) });
+}
+
+// ---- seek(t): pure function of time ----------------------------------------
+const scenes = [
+  { start: 0, end: 2.5, draw: scene1 },
+  { start: 2.5, end: 5.5, draw: scene2 },
+  { start: 5.5, end: 8, draw: scene3 },
+  { start: 8, end: 11.5, draw: scene4 },
+  { start: 11.5, end: 15, draw: scene5 },
+];
+
+window.seek = function seek(t) {
+  const time = Math.min(Math.max(onTwos(t), 0), window.DURATION);
+  const scene = scenes.find((s) => time >= s.start && time < s.end) ?? scenes[scenes.length - 1];
+  scene.draw(time - scene.start);
+};
+
+// ---- preview controls (never used during render) ----------------------------
+let rafId = null;
+let playStart = null;
+
+function stopPlay() {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+  rafId = null;
+  playStart = null;
+}
+
+function tick(now) {
+  if (playStart === null) playStart = now;
+  const t = (now - playStart) / 1000;
+  if (t >= window.DURATION) {
+    window.seek(window.DURATION);
+    document.getElementById('t').textContent = window.DURATION.toFixed(2) + 's';
+    stopPlay();
+    return;
+  }
+  window.seek(t);
+  document.getElementById('t').textContent = t.toFixed(2) + 's';
+  rafId = requestAnimationFrame(tick);
+}
+
+document.getElementById('play').addEventListener('click', () => {
+  if (rafId !== null) { stopPlay(); return; }
+  playStart = null;
+  rafId = requestAnimationFrame(tick);
+});
+
+document.getElementById('replay').addEventListener('click', () => {
+  stopPlay();
+  window.seek(0);
+  playStart = null;
+  rafId = requestAnimationFrame(tick);
+});
+
+// ---- responsive preview scaling (render uses a 1920x1080 viewport) ----------
+function fitStage() {
+  const stage = document.getElementById('stage');
+  const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+  stage.style.transform = `scale(${scale})`;
+}
+window.addEventListener('resize', fitStage);
+fitStage();
+
+window.seek(0);
+</script>
+</body>
+</html>
