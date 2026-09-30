@@ -107,6 +107,7 @@ Read the relevant file before working in that area:
 | `.opencode/rules/testing.md` | Test commands, mocking patterns, test architecture |
 | `src/evaluation/langsmith/` | LangSmith datasets, offline eval CLI (`ethiosci-langsmith`), online feedback posting |
 | `src/observability/langsmith.py` | LangSmith client setup, sampling, run-id capture, feedback |
+| `motion/WORKFLOW.md` | Producing motion graphics / videos (showreels, explainers) |
 
 ## Cross-Cutting Gotchas
 
