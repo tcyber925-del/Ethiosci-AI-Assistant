@@ -7,7 +7,11 @@ stats, testimonials, or promises.**
 ## Identity
 
 - **Product name:** EthioSci (never "EthioBio" — that rename is complete)
-- **Tagline:** Science learning for Ethiopian Grades 7–12
+- **Tagline (display form, use in video/scene copy):** Science learning for
+  Ethiopian Grades 7–12
+  - Metadata title-case variant also exists: `Science Learning for Ethiopian
+    Grades 7–12` (live only as the page/document title). Use sentence case
+    everywhere else.
 - **URL:** https://ethiosci.app
 - **Telegram bot:** @ethiobio_bot (legacy handle, keep exactly as written)
 - **Positioning:** personalized science tutoring grounded in the Ethiopian
@@ -25,16 +29,23 @@ stats, testimonials, or promises.**
   explanation after every question
 - Works on Telegram (@ethiobio_bot) with low data usage
 
-## Colors (from `dashboard/src/app/globals.css`)
+## Colors (from `dashboard/src/app/globals.css`, except ink — see below)
 
-| Token | Hex | Use |
-|---|---|---|
-| paper | `#FAFAFA` | light canvas, light text on ink |
-| teal | `#14B8A6` | primary accent, highlights, wordmark |
-| teal-dark | `#0D9488` | hover / pressed / secondary accent |
-| ink | `#0C0F0E` | dark video canvas, text on paper |
-| focus | `#0EA5E9` | focus rings only (sparingly) |
-| error | `#EF4444` | error states only — never decoration |
+| Token | Hex | Use | Source |
+|---|---|---|---|
+| paper | `#FAFAFA` | light canvas, light text on ink | `globals.css` |
+| teal | `#14B8A6` | primary accent, highlights, wordmark | `globals.css` |
+| teal-dark | `#0D9488` | hover / pressed / secondary accent | `globals.css` |
+| ink | `#0C0F0E` | dark video canvas, text on paper | motion design spec — `motion/templates/base/index.html` (intentionally not in `globals.css`: motion reads better on dark, spec mandates this variant) |
+| focus | `#0284C7` | focus rings only (sparingly) | `globals.css` `--v2-focus` |
+| error | `#DC2626` | error states only — never decoration | `globals.css` `--v2-error` |
+
+Footnotes:
+
+- **focus:** the previously documented `#0EA5E9` failed WCAG contrast
+  (2.66:1) and was replaced by `#0284C7` (the live `--v2-focus`).
+- **error:** the previously documented `#EF4444` was replaced by the live
+  `--v2-error` value `#DC2626`.
 
 ## Fonts
 
