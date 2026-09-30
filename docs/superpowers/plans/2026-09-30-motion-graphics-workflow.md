@@ -413,7 +413,7 @@ git commit -m "feat(motion): video.json config loader with validation"
 - Consumes: nothing.
 - Produces (Tasks 5/6/10 depend on these exact names):
   - `launchBrowser({ headless }?) -> Promise<Browser>` — tries system Chrome (`channel: 'chrome'`), retries with `--no-sandbox`, falls back to Playwright's bundled Chromium (± `--no-sandbox`); throws aggregated error only if all four attempts fail.
-  - `openVideoPage(browser, cfg) -> Promise<{ page, duration }>` — opens `cfg.htmlPath`, waits for `window.seek`, reads `window.DURATION`, awaits `document.fonts.ready`.
+  - `openVideoPage(browser, cfg) -> Promise<{ page, duration }>` — opens `cfg.htmlPath`, waits for `window.seek`, reads `window.DURATION`, force-loads all document fonts (declared faces via `FontFace.load()`) then awaits `document.fonts.ready` — so first-draw canvas text never rasterizes with a fallback face.
   - `seekTo(page, t: number) -> Promise<void>`
   - `screenshotPNG(page) -> Promise<Buffer>`
   - Template contract: page defines `window.DURATION` (seconds) and pure `window.seek(t)`; 1920×1080 stage; Play/Replay preview via rAF.
@@ -575,7 +575,12 @@ export async function openVideoPage(browser, cfg) {
   await page.goto(pathToFileURL(cfg.htmlPath).href, { waitUntil: 'load' });
   await page.waitForFunction(() => typeof window.seek === 'function', null, { timeout: 10_000 });
   const duration = await page.evaluate(() => window.DURATION);
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(async () => {
+    // Force-load every declared face: canvas rasterizes at fillText time and
+    // `document.fonts.ready` alone resolves without triggering lazy loads.
+    await Promise.all([...document.fonts].map((f) => f.load().catch(() => {})));
+    await document.fonts.ready;
+  });
   return { page, duration };
 }
 
