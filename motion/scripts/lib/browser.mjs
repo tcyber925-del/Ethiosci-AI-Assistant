@@ -44,6 +44,11 @@ export async function openVideoPage(browser, cfg) {
     await Promise.all([...document.fonts].map((f) => f.load().catch(() => {})));
     await document.fonts.ready;
   });
+  // Hide preview chrome (Play/Replay/time readout) for every headless consumer —
+  // renders, QA stills, and tests. Human browser previews of index.html are
+  // unaffected (this style is injected only into the Playwright page); keeping
+  // the rule here means productions ship the template's #controls untouched.
+  await page.addStyleTag({ content: '#controls { display: none !important; }' });
   return { page, duration };
 }
 

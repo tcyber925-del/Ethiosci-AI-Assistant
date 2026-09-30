@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadConfig, assertConfigMatchesPage, ConfigError } from './lib/config.mjs';
+import { loadConfig, resolveVideoDir, assertConfigMatchesPage, ConfigError } from './lib/config.mjs';
 import { launchBrowser, openVideoPage, seekTo, screenshotPNG } from './lib/browser.mjs';
 
 const MOTION_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -17,7 +17,7 @@ export async function captureFrame(name, seconds, { rootDir = MOTION_ROOT } = {}
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
     throw new ConfigError(`--at must be a non-negative number of seconds, got ${seconds}`);
   }
-  const cfg = loadConfig(join(rootDir, name));
+  const cfg = loadConfig(resolveVideoDir(rootDir, name));
   if (seconds > cfg.durationSec) {
     throw new ConfigError(`time ${seconds}s is beyond duration ${cfg.durationSec}s (${cfg.name})`);
   }

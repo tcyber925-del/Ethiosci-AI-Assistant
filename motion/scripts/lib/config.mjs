@@ -68,6 +68,20 @@ export function loadConfig(videoDir) {
   };
 }
 
+/**
+ * Resolve a production directory for a CLI `name` argument.
+ * Prefers `<root>/<name>` (explicit paths, test fixtures), falls back to
+ * `<root>/videos/<name>` (the production layout WORKFLOW.md and spec §12
+ * document), then returns `<root>/<name>` so loadConfig's error stays actionable.
+ */
+export function resolveVideoDir(rootDir, name) {
+  const direct = join(rootDir, name);
+  if (existsSync(join(direct, 'video.json'))) return direct;
+  const nested = join(rootDir, 'videos', name);
+  if (existsSync(join(nested, 'video.json'))) return nested;
+  return direct;
+}
+
 export function frameCount(cfg) {
   return Math.round(cfg.fps * cfg.durationSec);
 }

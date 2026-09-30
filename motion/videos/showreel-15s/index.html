@@ -39,13 +39,6 @@
     background: rgba(12, 15, 14, 0.85); color: #14B8A6; cursor: pointer;
   }
   #t { color: #6B7280; padding: 8px; font-variant-numeric: tabular-nums; }
-  /* QA deviation (task-10): the template ships #controls visible, but Play/Replay
-     chrome would be burned into every rendered frame (non-palette #6B7280 +
-     system-ui — fails MOTION.md QA checklist items 2 and 6). Markup/JS unchanged;
-     hover the bottom-left corner in a browser preview to reveal them. Headless
-     capture never hovers, so frames stay clean. */
-  #controls { opacity: 0; }
-  #controls:hover, #controls:focus-within { opacity: 1; }
 </style>
 </head>
 <body>

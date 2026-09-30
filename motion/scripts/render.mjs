@@ -12,7 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  loadConfig, frameCount, ffmpegArgs, assertConfigMatchesPage, ConfigError,
+  loadConfig, resolveVideoDir, frameCount, ffmpegArgs, assertConfigMatchesPage, ConfigError,
 } from './lib/config.mjs';
 import { launchBrowser, openVideoPage, seekTo, screenshotPNG } from './lib/browser.mjs';
 
@@ -20,7 +20,7 @@ const MOTION_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Encode (or probe) one production. Returns { frames, outPath, pngs }. */
 export async function renderVideo(name, { rootDir = MOTION_ROOT, only = null, preview = false } = {}) {
-  const cfg = loadConfig(join(rootDir, name));
+  const cfg = loadConfig(resolveVideoDir(rootDir, name));
 
   const browser = await launchBrowser();
   try {
