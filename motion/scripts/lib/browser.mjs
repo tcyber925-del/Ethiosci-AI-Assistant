@@ -38,7 +38,12 @@ export async function openVideoPage(browser, cfg) {
   await page.goto(pathToFileURL(cfg.htmlPath).href, { waitUntil: 'load' });
   await page.waitForFunction(() => typeof window.seek === 'function', null, { timeout: 10_000 });
   const duration = await page.evaluate(() => window.DURATION);
-  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(async () => {
+    // Force-load every declared face: canvas rasterizes at fillText time and
+    // `document.fonts.ready` alone resolves without triggering lazy loads.
+    await Promise.all([...document.fonts].map((f) => f.load().catch(() => {})));
+    await document.fonts.ready;
+  });
   return { page, duration };
 }
 
