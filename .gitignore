@@ -94,3 +94,7 @@ scripts/scripts/
 # ...but keep the Impeccable phase ledger + measured spec (the generic build/ above must not swallow them)
 !.impeccable/build/
 .impeccable/build/map-inspections/
+
+# Motion graphics renders (video outputs are build artifacts)
+motion/videos/*/out/
+motion/videos/*/frames/
