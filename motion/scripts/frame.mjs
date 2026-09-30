@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadConfig, ConfigError } from './lib/config.mjs';
+import { loadConfig, assertConfigMatchesPage, ConfigError } from './lib/config.mjs';
 import { launchBrowser, openVideoPage, seekTo, screenshotPNG } from './lib/browser.mjs';
 
 const MOTION_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,7 +24,8 @@ export async function captureFrame(name, seconds, { rootDir = MOTION_ROOT } = {}
 
   const browser = await launchBrowser();
   try {
-    const { page } = await openVideoPage(browser, cfg);
+    const { page, duration } = await openVideoPage(browser, cfg);
+    assertConfigMatchesPage(cfg, duration);
     await seekTo(page, seconds);
     const buf = await screenshotPNG(page);
     await page.close();
