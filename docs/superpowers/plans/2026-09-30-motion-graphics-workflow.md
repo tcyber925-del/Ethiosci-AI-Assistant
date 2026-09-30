@@ -2465,4 +2465,3 @@ git commit -m "docs(motion): implementation plan"
 **3. Type consistency:** `loadConfig`/`frameCount`/`ffmpegArgs`/`assertConfigMatchesPage`/`ConfigError` used identically in Tasks 5–6–10; `launchBrowser`/`openVideoPage`/`seekTo`/`screenshotPNG` identical in Tasks 5–6–10; `renderVideo`/`captureFrame` signatures match their test call sites; `VideoConfig` fields (`outDir`, `outPath`, `durationSec`) match template contract.
 
 **4. Review Focus → tests:** (1) Chrome launch → Task 3 launch-failure test + Task 5 integration; (2) seek purity → Task 3 determinism/statelessness + Task 10 determinism; (3) duration mismatch → Task 2 unit + Task 5 integration rejection; (4) fonts/tofu → Task 4 magic-bytes + Task 10 `document.fonts.check`; (5) FFmpeg corruption → Task 5 ffprobe assertions + exit-code check in `render.mjs`. All five covered.
-
