@@ -352,6 +352,20 @@ export function loadConfig(videoDir) {
   };
 }
 
+/**
+ * Resolve a production directory for a CLI `name` argument.
+ * Prefers `<root>/<name>` (explicit paths, test fixtures), falls back to
+ * `<root>/videos/<name>` (the production layout WORKFLOW.md and spec §12
+ * document), then returns `<root>/<name>` so loadConfig's error stays actionable.
+ */
+export function resolveVideoDir(rootDir, name) {
+  const direct = join(rootDir, name);
+  if (existsSync(join(direct, 'video.json'))) return direct;
+  const nested = join(rootDir, 'videos', name);
+  if (existsSync(join(nested, 'video.json'))) return nested;
+  return direct;
+}
+
 export function frameCount(cfg) {
   return Math.round(cfg.fps * cfg.durationSec);
 }
@@ -413,7 +427,7 @@ git commit -m "feat(motion): video.json config loader with validation"
 - Consumes: nothing.
 - Produces (Tasks 5/6/10 depend on these exact names):
   - `launchBrowser({ headless }?) -> Promise<Browser>` — tries system Chrome (`channel: 'chrome'`), retries with `--no-sandbox`, falls back to Playwright's bundled Chromium (± `--no-sandbox`); throws aggregated error only if all four attempts fail.
-  - `openVideoPage(browser, cfg) -> Promise<{ page, duration }>` — opens `cfg.htmlPath`, waits for `window.seek`, reads `window.DURATION`, force-loads all document fonts (declared faces via `FontFace.load()`) then awaits `document.fonts.ready` — so first-draw canvas text never rasterizes with a fallback face.
+  - `openVideoPage(browser, cfg) -> Promise<{ page, duration }>` — opens `cfg.htmlPath`, waits for `window.seek`, reads `window.DURATION`, force-loads all document fonts (declared faces via `FontFace.load()`) then awaits `document.fonts.ready` — so first-draw canvas text never rasterizes with a fallback face — then injects `#controls { display: none !important }` so preview chrome never lands in a rendered frame or QA still (human previews of `index.html` in a real browser are unaffected).
   - `seekTo(page, t: number) -> Promise<void>`
   - `screenshotPNG(page) -> Promise<Buffer>`
   - Template contract: page defines `window.DURATION` (seconds) and pure `window.seek(t)`; 1920×1080 stage; Play/Replay preview via rAF.
@@ -581,6 +595,11 @@ export async function openVideoPage(browser, cfg) {
     await Promise.all([...document.fonts].map((f) => f.load().catch(() => {})));
     await document.fonts.ready;
   });
+  // Hide preview chrome (Play/Replay/time readout) for every headless consumer —
+  // renders, QA stills, and tests. Human browser previews of index.html are
+  // unaffected (this style is injected only into the Playwright page); keeping
+  // the rule here means productions ship the template's #controls untouched.
+  await page.addStyleTag({ content: '#controls { display: none !important; }' });
   return { page, duration };
 }
 
@@ -1056,7 +1075,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  loadConfig, frameCount, ffmpegArgs, assertConfigMatchesPage, ConfigError,
+  loadConfig, frameCount, ffmpegArgs, assertConfigMatchesPage, resolveVideoDir, ConfigError,
 } from './lib/config.mjs';
 import { launchBrowser, openVideoPage, seekTo, screenshotPNG } from './lib/browser.mjs';
 
@@ -1064,7 +1083,7 @@ const MOTION_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Encode (or probe) one production. Returns { frames, outPath, pngs }. */
 export async function renderVideo(name, { rootDir = MOTION_ROOT, only = null, preview = false } = {}) {
-  const cfg = loadConfig(join(rootDir, name));
+  const cfg = loadConfig(resolveVideoDir(rootDir, name));
 
   const browser = await launchBrowser();
   try {
@@ -1299,7 +1318,7 @@ Expected: FAIL — cannot find `../scripts/frame.mjs`.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadConfig, assertConfigMatchesPage, ConfigError } from './lib/config.mjs';
+import { loadConfig, assertConfigMatchesPage, resolveVideoDir, ConfigError } from './lib/config.mjs';
 import { launchBrowser, openVideoPage, seekTo, screenshotPNG } from './lib/browser.mjs';
 
 const MOTION_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -1308,7 +1327,7 @@ export async function captureFrame(name, seconds, { rootDir = MOTION_ROOT } = {}
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
     throw new ConfigError(`--at must be a non-negative number of seconds, got ${seconds}`);
   }
-  const cfg = loadConfig(join(rootDir, name));
+  const cfg = loadConfig(resolveVideoDir(rootDir, name));
   if (seconds > cfg.durationSec) {
     throw new ConfigError(`time ${seconds}s is beyond duration ${cfg.durationSec}s (${cfg.name})`);
   }
@@ -1911,7 +1930,7 @@ import { launchBrowser, openVideoPage, seekTo, screenshotPNG } from '../scripts/
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PROD = join(ROOT, 'videos', 'showreel-15s');
 
-const AMHARIC = '\u1260\u121B\u122D\u1234\u1218 \u1265\u122A \u1260\u1235\u1230\u121D\u1232\u121B\u1234'; // በአማርኛ እና በእንግሊዝኛ
+const AMHARIC = 'በአማርኛ እና በእንግሊዝኛ'; // literal Ethiopic chars — \u escapes garbled this string
 
 test('showreel config: 1920x1080 @ 30fps, 15s', () => {
   const cfg = loadConfig(PROD);
