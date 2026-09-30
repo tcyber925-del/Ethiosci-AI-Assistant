@@ -56,7 +56,7 @@
     "render": "node scripts/render.mjs",
     "frame": "node scripts/frame.mjs",
     "fonts": "node scripts/fonts.mjs",
-    "test": "node --test tests/"
+    "test": "node --test \"tests/**/*.test.mjs\""
   },
   "devDependencies": {
     "playwright": "1.61.1",
