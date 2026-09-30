@@ -99,4 +99,5 @@ test('template ships Play/Replay controls and the seek contract comment', () => 
   assert.match(html, /id="replay"/);
   assert.match(html, /pure function of time/);
   assert.match(html, /window\.DURATION/);
+  assert.match(html, /function onTwos/);
 });

@@ -30,4 +30,8 @@ test('WORKFLOW.md documents the real commands', () => {
   for (const section of ['Brief', 'Build', 'Preview', 'QA', 'Render', 'brand.md', 'MOTION.md']) {
     assert.ok(wf.includes(section), `WORKFLOW.md missing step/section: ${section}`);
   }
+  // Round-2 workflow-gap needles: frame paths, twos-quantization, determinism spec.
+  for (const needle of ['out/frames', 'onTwos', 'determinism']) {
+    assert.ok(wf.includes(needle), `WORKFLOW.md missing workflow-gap needle: ${needle}`);
+  }
 });
