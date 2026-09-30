@@ -538,6 +538,7 @@ test('template ships Play/Replay controls and the seek contract comment', () => 
   assert.match(html, /id="replay"/);
   assert.match(html, /pure function of time/);
   assert.match(html, /window\.DURATION/);
+  assert.match(html, /function onTwos/);
 });
 ```
 
@@ -680,6 +681,8 @@ const TEAL_D = '#0D9488';
 // ---- easings (named curves from MOTION.md) ---------------------------------
 const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
 const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+// MOTION.md "Motion on twos": quantize time to 24fps-steps (15 slots/sec).
+function onTwos(t) { return Math.floor(t * 15) / 15; }
 
 /** Normalized progress of [t0,t1] at time t, clamped to [0,1]. */
 function span(t, t0, t1) {
@@ -745,7 +748,7 @@ const ctx = canvas.getContext('2d');
 
 /** seek(t): draw the frame at time t seconds. Pure function of time. */
 window.seek = function seek(t) {
-  const time = Math.min(Math.max(t, 0), window.DURATION);
+  const time = Math.min(Math.max(onTwos(t), 0), window.DURATION);
   const scene = scenes.find((s) => time >= s.start && time < s.end) ?? scenes[scenes.length - 1];
   scene.draw(ctx, time - scene.start);
 };
@@ -1791,6 +1794,16 @@ Verify: `ffprobe -v error -show_entries format=duration -of csv=p=0 out/<name>.m
 
 `motion/videos/showreel-15s/` — 15s 1920×1080 showreel built by this pipeline.
 ````
+
+> **Erratum (Task 11 round 2, commit 521527b):** `WORKFLOW.md` gained gap-fix
+> content after the second production validated it: §4 test-authoring checklist
+> (the five assertions a `tests/<name>.test.mjs` must make, with the showreel
+> test as model), §2 bullets (keep `#controls`/preview/`fitStage` untouched —
+> `browser.mjs` `openVideoPage` hides chrome centrally; the scene block inherits
+> named easings + `onTwos` from the template skeleton), §5 `--frames`/`--at`
+> output paths, conditional Amharic QA line, autonomous-brief note in §1
+> (`motion-brief-writer` is interactive), uppercase-typography rule in Rules.
+> `workflow.test.mjs` needles += `out/frames`, `onTwos`, `determinism`.
 
 - [ ] **Step 4: Create `.opencode/rules/motion.md`**
 
