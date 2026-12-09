@@ -10,6 +10,16 @@ from src.llm.providers.openai_provider import OpenAIProvider
 
 logger = structlog.get_logger()
 
+# OpenRouter's built-in router across its free models. Used as a last-resort
+# retry when the configured model is rate-limited (429) or needs credits (402).
+FREE_ROUTER_MODEL = "openrouter/free"
+
+
+def _is_capacity_error(exc: Exception) -> bool:
+    """True for provider errors that another model may be able to serve."""
+    status_code = getattr(exc, "status_code", None)
+    return status_code in (402, 429)
+
 
 class OpenRouterProvider(OpenAIProvider):
     _OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
@@ -36,13 +46,30 @@ class OpenRouterProvider(OpenAIProvider):
     ) -> ChatResponse:
         client = self._get_client()
         selected_model = model or self._model
-        response = await client.chat.completions.create(
-            model=selected_model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            extra_headers=self._extra_headers,
-        )
+        try:
+            response = await client.chat.completions.create(
+                model=selected_model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                extra_headers=self._extra_headers,
+            )
+        except Exception as exc:
+            if selected_model == FREE_ROUTER_MODEL or not _is_capacity_error(exc):
+                raise
+            logger.warning(
+                "openrouter_model_capacity_error_retrying_free_router",
+                model=selected_model,
+                status_code=getattr(exc, "status_code", None),
+            )
+            selected_model = FREE_ROUTER_MODEL
+            response = await client.chat.completions.create(
+                model=selected_model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                extra_headers=self._extra_headers,
+            )
         content = response.choices[0].message.content or ""
         usage: UsageInfo = {"total_tokens": response.usage.total_tokens if response.usage else 0}
         return ChatResponse(
@@ -76,14 +103,32 @@ class OpenRouterProvider(OpenAIProvider):
     ) -> AsyncGenerator[str, None]:
         client = self._get_client()
         selected_model = model or self._model
-        stream = await client.chat.completions.create(
-            model=selected_model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            extra_headers=self._extra_headers,
-            stream=True,
-        )
+        try:
+            stream = await client.chat.completions.create(
+                model=selected_model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                extra_headers=self._extra_headers,
+                stream=True,
+            )
+        except Exception as exc:
+            if selected_model == FREE_ROUTER_MODEL or not _is_capacity_error(exc):
+                raise
+            logger.warning(
+                "openrouter_model_capacity_error_retrying_free_router",
+                model=selected_model,
+                status_code=getattr(exc, "status_code", None),
+            )
+            selected_model = FREE_ROUTER_MODEL
+            stream = await client.chat.completions.create(
+                model=selected_model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                extra_headers=self._extra_headers,
+                stream=True,
+            )
         async for chunk in stream:
             delta = chunk.choices[0].delta if chunk.choices else None
             if delta and delta.content:

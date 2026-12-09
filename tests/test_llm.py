@@ -292,6 +292,58 @@ async def test_openrouter_provider_honors_model_override():
     assert result.model == "openrouter/google/gemma-4-26b-a4b-it:free"
 
 
+class _ProviderStatusError(Exception):
+    def __init__(self, status_code: int):
+        super().__init__(f"status {status_code}")
+        self.status_code = status_code
+
+
+@pytest.mark.asyncio
+async def test_openrouter_retries_free_router_on_rate_limit():
+    from src.llm.providers.openrouter import OpenRouterProvider
+
+    provider = OpenRouterProvider()
+    provider._client = AsyncMock()
+    response = MagicMock()
+    response.choices = [MagicMock()]
+    response.choices[0].message.content = "answer"
+    response.usage.total_tokens = 12
+    provider._client.chat.completions.create = AsyncMock(
+        side_effect=[_ProviderStatusError(429), response]
+    )
+
+    result = await provider.chat(
+        [{"role": "user", "content": "hi"}],
+        model="google/gemma-4-26b-a4b-it:free",
+    )
+
+    calls = provider._client.chat.completions.create.await_args_list
+    assert [call.kwargs["model"] for call in calls] == [
+        "google/gemma-4-26b-a4b-it:free",
+        "openrouter/free",
+    ]
+    assert result.model == "openrouter/openrouter/free"
+
+
+@pytest.mark.asyncio
+async def test_openrouter_does_not_retry_non_capacity_error():
+    from src.llm.providers.openrouter import OpenRouterProvider
+
+    provider = OpenRouterProvider()
+    provider._client = AsyncMock()
+    provider._client.chat.completions.create = AsyncMock(
+        side_effect=_ProviderStatusError(400)
+    )
+
+    with pytest.raises(_ProviderStatusError):
+        await provider.chat(
+            [{"role": "user", "content": "hi"}],
+            model="google/gemma-4-26b-a4b-it:free",
+        )
+
+    assert provider._client.chat.completions.create.await_count == 1
+
+
 @pytest.mark.asyncio
 async def test_anthropic_provider_honors_model_override():
     from src.llm.providers.anthropic_provider import AnthropicProvider
