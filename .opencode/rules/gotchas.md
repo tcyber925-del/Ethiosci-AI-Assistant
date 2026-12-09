@@ -51,3 +51,7 @@ Read when: debugging, getting unexpected behavior, or working in an unfamiliar m
 24. **SearchFanout uses parallel retrieval** — Executes all index-query combinations concurrently via `asyncio.gather()`. Fallback to sequential on error.
 
 25. **EvidenceGraph stores full chunk content** — Per ADR-0001, evidence records store complete text (not just IDs) for auditability. `EvidenceRecord` is defined in `src/database/models.py`.
+
+26. **Sentry auto-enabling integrations are a boot tax** — `sentry_sdk.init()` imports openai/anthropic/sqlalchemy/etc. for every installed package (~17s locally, ~35s on Render's 0.1-CPU free tier). Keep `auto_enabling_integrations=False` and list integrations explicitly.
+
+27. **Migrations run exactly once, in the app lifespan** — `src/database/session.py:init_db()` is the single owner; the Docker CMD no longer runs `alembic upgrade head`. Don't add a second migration. Likewise, every DNS lookup in `scripts/render-entrypoint.sh` must be wrapped in `timeout` — an unbounded `getent` once hung boot for 3.5 min.

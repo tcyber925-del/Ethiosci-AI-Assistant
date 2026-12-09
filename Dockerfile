@@ -33,4 +33,4 @@ RUN echo "BUILD_CACHE_BUST=2026-08-05-3"
 
 EXPOSE 8000
 
-CMD ["sh", "/app/scripts/render-entrypoint.sh", "bash", "-c", "alembic upgrade head && python -m uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "/app/scripts/render-entrypoint.sh", "bash", "-c", "python -m uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

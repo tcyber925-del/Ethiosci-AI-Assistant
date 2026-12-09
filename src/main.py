@@ -100,6 +100,11 @@ def _init_sentry():
             integrations=[FastApiIntegration(), AsyncioIntegration()],
             traces_sample_rate=1.0,
             environment="production" if not settings.debug else "development",
+            # Sentry auto-enables an integration for every installed framework,
+            # importing openai/anthropic/sqlalchemy/etc. at init. That cost ~35s
+            # of boot time on Render's 0.1-CPU free tier. The two explicit
+            # integrations above are the ones this app needs for error capture.
+            auto_enabling_integrations=False,
         )
         logger.info("sentry_initialized")
     except ImportError:
