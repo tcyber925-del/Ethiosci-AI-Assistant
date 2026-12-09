@@ -42,8 +42,9 @@ class OllamaProvider(LLMProvider):
         messages: list[dict],
         temperature: float = 0.7,
         max_tokens: int = 2048,
+        model: str | None = None,
     ) -> ChatResponse:
-        model = self._resolve_model(messages)
+        model = model or self._resolve_model(messages)
         payload = {
             "model": model,
             "messages": messages,
@@ -70,8 +71,9 @@ class OllamaProvider(LLMProvider):
         messages: list[dict],
         temperature: float = 0.7,
         max_tokens: int = 2048,
+        model: str | None = None,
     ) -> AsyncGenerator[str, None]:
-        model = self._resolve_model(messages)
+        model = model or self._resolve_model(messages)
         payload = {
             "model": model,
             "messages": messages,

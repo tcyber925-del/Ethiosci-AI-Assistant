@@ -33,8 +33,10 @@ class AnthropicProvider(LLMProvider):
         messages: list[dict],
         temperature: float = 0.7,
         max_tokens: int = 2048,
+        model: str | None = None,
     ) -> ChatResponse:
         client = self._get_client()
+        selected_model = model or self._model
         system_msg: str | None = None
         chat_messages: list[dict] = messages
         if messages and messages[0].get("role") == "system":
@@ -42,7 +44,7 @@ class AnthropicProvider(LLMProvider):
             chat_messages = messages[1:]
 
         kwargs: dict = {
-            "model": self._model,
+            "model": selected_model,
             "messages": chat_messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
@@ -61,7 +63,7 @@ class AnthropicProvider(LLMProvider):
         }
         return ChatResponse(
             content=content,
-            model=f"anthropic/{self._model}",
+            model=f"anthropic/{selected_model}",
             usage=usage,
             provider="anthropic",
         )
@@ -71,8 +73,10 @@ class AnthropicProvider(LLMProvider):
         messages: list[dict],
         temperature: float = 0.7,
         max_tokens: int = 2048,
+        model: str | None = None,
     ) -> AsyncGenerator[str, None]:
         client = self._get_client()
+        selected_model = model or self._model
         system_msg: str | None = None
         chat_messages: list[dict] = messages
         if messages and messages[0].get("role") == "system":
@@ -80,7 +84,7 @@ class AnthropicProvider(LLMProvider):
             chat_messages = messages[1:]
 
         kwargs: dict = {
-            "model": self._model,
+            "model": selected_model,
             "messages": chat_messages,
             "max_tokens": max_tokens,
             "temperature": temperature,

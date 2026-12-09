@@ -130,6 +130,7 @@ class ProviderManager:
             candidate = model_to_use
 
         preferred_provider = candidate.split("/")[0] if "/" in candidate else "ollama"
+        model_name = candidate.split("/", 1)[1]
         ordered_providers = [preferred_provider] + [
             p for p in self._fallback_chain if p != preferred_provider
         ]
@@ -148,17 +149,15 @@ class ProviderManager:
                 continue
 
             try:
-                chat_messages = list(messages)
-                if provider_name == "ollama" and "/" in candidate:
-                    model_name = candidate.split("/", 1)[1]
-                    chat_messages = [
-                        {"role": "system", "content": f"__model__:{model_name}"},
-                    ] + chat_messages
-
+                # Only the preferred provider gets the requested model. Fallback
+                # providers keep their own defaults, since a model name is rarely
+                # portable across providers.
+                provider_model = model_name if provider_name == preferred_provider else None
                 response = await provider.chat(
-                    messages=chat_messages,
+                    messages=messages,
                     temperature=temperature,
                     max_tokens=max_tokens,
+                    model=provider_model,
                 )
                 breaker.record_success()
                 latency = int((time.monotonic() - start_time) * 1000)
@@ -218,6 +217,7 @@ class ProviderManager:
             candidate = model_to_use
 
         preferred_provider = candidate.split("/")[0] if "/" in candidate else "ollama"
+        model_name = candidate.split("/", 1)[1]
         ordered_providers = [preferred_provider] + [
             p for p in self._fallback_chain if p != preferred_provider
         ]
@@ -236,17 +236,15 @@ class ProviderManager:
                 continue
 
             try:
-                chat_messages = list(messages)
-                if provider_name == "ollama" and "/" in candidate:
-                    model_name = candidate.split("/", 1)[1]
-                    chat_messages = [
-                        {"role": "system", "content": f"__model__:{model_name}"},
-                    ] + chat_messages
-
+                # Only the preferred provider gets the requested model. Fallback
+                # providers keep their own defaults, since a model name is rarely
+                # portable across providers.
+                provider_model = model_name if provider_name == preferred_provider else None
                 async for token in provider.chat_stream(
-                    messages=chat_messages,
+                    messages=messages,
                     temperature=temperature,
                     max_tokens=max_tokens,
+                    model=provider_model,
                 ):
                     yield token
                 breaker.record_success()

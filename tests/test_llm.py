@@ -175,3 +175,162 @@ async def test_router_backward_compat():
     assert result["content"] == "Test response"
     assert result["model"] == "ollama/test"
     await router.close()
+
+
+class _RecordingProvider:
+    """Minimal provider that records the model passed on each call."""
+
+    def __init__(self, name: str = "openrouter", fail: bool = False):
+        self.name = name
+        self.fail = fail
+        self.chat_models: list[str | None] = []
+        self.stream_models: list[str | None] = []
+
+    async def is_available(self) -> bool:
+        return True
+
+    async def chat(self, messages, temperature=0.7, max_tokens=2048, model=None):
+        from src.llm.providers.base import ChatResponse, UsageInfo
+
+        self.chat_models.append(model)
+        if self.fail:
+            raise ConnectionError(f"{self.name} down")
+        return ChatResponse(
+            content=f"answer from {self.name}",
+            model=f"{self.name}/{model or 'default'}",
+            usage=UsageInfo(),
+            provider=self.name,
+        )
+
+    async def chat_stream(self, messages, temperature=0.7, max_tokens=2048, model=None):
+        self.stream_models.append(model)
+        if self.fail:
+            raise ConnectionError(f"{self.name} down")
+        yield f"answer from {self.name}"
+
+    async def get_available_models(self):
+        return []
+
+    async def check_health(self):
+        return True
+
+    def get_info(self):
+        from src.llm.providers.base import ProviderInfo
+
+        return ProviderInfo(name=self.name, provider_type="test", base_url="")
+
+
+@pytest.mark.asyncio
+async def test_provider_manager_passes_selected_model_to_preferred_provider():
+    from src.llm.manager import ProviderManager
+
+    manager = ProviderManager()
+    provider = _RecordingProvider("openrouter")
+    manager._providers = {"openrouter": provider}
+    manager._fallback_chain = ["openrouter"]
+    manager._active_model = "openrouter/google/gemma-4-26b-a4b-it:free"
+
+    result = await manager.route([{"role": "user", "content": "hi"}])
+
+    assert provider.chat_models == ["google/gemma-4-26b-a4b-it:free"]
+    assert result["model"] == "openrouter/google/gemma-4-26b-a4b-it:free"
+
+
+@pytest.mark.asyncio
+async def test_provider_manager_fallback_uses_provider_default_model():
+    from src.llm.manager import ProviderManager
+
+    manager = ProviderManager()
+    primary = _RecordingProvider("openrouter", fail=True)
+    fallback = _RecordingProvider("ollama")
+    manager._providers = {"openrouter": primary, "ollama": fallback}
+    manager._fallback_chain = ["openrouter", "ollama"]
+    manager._active_model = "openrouter/google/gemma-4-26b-a4b-it:free"
+
+    result = await manager.route([{"role": "user", "content": "hi"}])
+
+    assert primary.chat_models == ["google/gemma-4-26b-a4b-it:free"]
+    assert fallback.chat_models == [None]
+    assert result["content"] == "answer from ollama"
+
+
+@pytest.mark.asyncio
+async def test_provider_manager_route_stream_passes_selected_model():
+    from src.llm.manager import ProviderManager
+
+    manager = ProviderManager()
+    provider = _RecordingProvider("openrouter")
+    manager._providers = {"openrouter": provider}
+    manager._fallback_chain = ["openrouter"]
+    manager._active_model = "openrouter/google/gemma-4-26b-a4b-it:free"
+
+    tokens = [token async for token in manager.route_stream([{"role": "user", "content": "hi"}])]
+
+    assert tokens == ["answer from openrouter"]
+    assert provider.stream_models == ["google/gemma-4-26b-a4b-it:free"]
+
+
+@pytest.mark.asyncio
+async def test_openrouter_provider_honors_model_override():
+    from src.llm.providers.openrouter import OpenRouterProvider
+
+    provider = OpenRouterProvider()
+    provider._client = AsyncMock()
+    response = MagicMock()
+    response.choices = [MagicMock()]
+    response.choices[0].message.content = "answer"
+    response.usage.total_tokens = 12
+    provider._client.chat.completions.create = AsyncMock(return_value=response)
+
+    result = await provider.chat(
+        [{"role": "user", "content": "hi"}],
+        model="google/gemma-4-26b-a4b-it:free",
+    )
+
+    kwargs = provider._client.chat.completions.create.await_args.kwargs
+    assert kwargs["model"] == "google/gemma-4-26b-a4b-it:free"
+    assert result.model == "openrouter/google/gemma-4-26b-a4b-it:free"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_provider_honors_model_override():
+    from src.llm.providers.anthropic_provider import AnthropicProvider
+
+    provider = AnthropicProvider(api_key="test", model="default-model")
+    provider._client = MagicMock()
+    response = MagicMock()
+    response.content = []
+    response.usage.input_tokens = 3
+    response.usage.output_tokens = 4
+    provider._client.messages.create = AsyncMock(return_value=response)
+
+    await provider.chat([{"role": "user", "content": "hi"}], model="claude-test")
+
+    kwargs = provider._client.messages.create.await_args.kwargs
+    assert kwargs["model"] == "claude-test"
+
+
+@pytest.mark.asyncio
+async def test_ollama_provider_honors_model_override():
+    from src.llm.providers.ollama import OllamaProvider
+
+    provider = OllamaProvider(base_url="http://test:11434", default_model="default-model")
+    provider._client = AsyncMock()
+    import httpx
+
+    mock_response = AsyncMock(spec=httpx.Response)
+    mock_response.json = MagicMock(
+        return_value={
+            "message": {"content": "ok"},
+            "eval_count": 1,
+            "prompt_eval_count": 2,
+        }
+    )
+    provider._client.post.return_value = mock_response
+
+    result = await provider.chat([{"role": "user", "content": "hi"}], model="chosen-model")
+
+    kwargs = provider._client.post.await_args.kwargs
+    assert kwargs["json"]["model"] == "chosen-model"
+    assert result.model == "ollama/chosen-model"
+    await provider.close()

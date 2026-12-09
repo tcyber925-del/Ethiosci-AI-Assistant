@@ -43,10 +43,12 @@ class OpenAIProvider(LLMProvider):
         messages: list[dict],
         temperature: float = 0.7,
         max_tokens: int = 2048,
+        model: str | None = None,
     ) -> ChatResponse:
         client = self._get_client()
+        selected_model = model or self._model
         response = await client.chat.completions.create(
-            model=self._model,
+            model=selected_model,
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens,
@@ -55,7 +57,7 @@ class OpenAIProvider(LLMProvider):
         usage: UsageInfo = {"total_tokens": response.usage.total_tokens if response.usage else 0}
         return ChatResponse(
             content=content,
-            model=f"{self._name}/{self._model}",
+            model=f"{self._name}/{selected_model}",
             usage=usage,
             provider=self._name,
         )
@@ -65,10 +67,12 @@ class OpenAIProvider(LLMProvider):
         messages: list[dict],
         temperature: float = 0.7,
         max_tokens: int = 2048,
+        model: str | None = None,
     ) -> AsyncGenerator[str, None]:
         client = self._get_client()
+        selected_model = model or self._model
         stream = await client.chat.completions.create(
-            model=self._model,
+            model=selected_model,
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens,

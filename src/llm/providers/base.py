@@ -43,8 +43,9 @@ class LLMProvider(ABC):
         messages: list[dict],
         temperature: float = 0.7,
         max_tokens: int = 2048,
+        model: str | None = None,
     ) -> ChatResponse:
-        """Send a chat completion request."""
+        """Send a chat completion request, optionally overriding the provider model."""
         ...
 
     async def chat_stream(
@@ -52,16 +53,19 @@ class LLMProvider(ABC):
         messages: list[dict],
         temperature: float = 0.7,
         max_tokens: int = 2048,
+        model: str | None = None,
     ) -> AsyncGenerator[str, None]:
         """Stream a chat completion response token by token.
 
         Default implementation falls back to chat() and yields the full response
         as a single token. Providers SHOULD override this for true streaming.
         """
+        kwargs = {"model": model} if model is not None else {}
         response = await self.chat(
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens,
+            **kwargs,
         )
         yield response.content
 
