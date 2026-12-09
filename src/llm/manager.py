@@ -159,6 +159,8 @@ class ProviderManager:
                     max_tokens=max_tokens,
                     model=provider_model,
                 )
+                if not response.content.strip():
+                    raise RuntimeError(f"{provider_name} returned empty content")
                 breaker.record_success()
                 latency = int((time.monotonic() - start_time) * 1000)
 
@@ -222,6 +224,8 @@ class ProviderManager:
             p for p in self._fallback_chain if p != preferred_provider
         ]
 
+        emitted_any = False
+
         for provider_name in ordered_providers:
             provider = self._providers.get(provider_name)
             if not provider:
@@ -235,6 +239,7 @@ class ProviderManager:
                 skipped.append(f"{provider_name}: unavailable")
                 continue
 
+            emitted = 0
             try:
                 # Only the preferred provider gets the requested model. Fallback
                 # providers keep their own defaults, since a model name is rarely
@@ -246,7 +251,11 @@ class ProviderManager:
                     max_tokens=max_tokens,
                     model=provider_model,
                 ):
+                    emitted += 1
+                    emitted_any = True
                     yield token
+                if emitted == 0:
+                    raise RuntimeError(f"{provider_name} stream returned no tokens")
                 breaker.record_success()
                 return  # success
             except Exception as e:
@@ -257,7 +266,30 @@ class ProviderManager:
                     provider=provider_name,
                     error=last_error,
                 )
+                if emitted:
+                    # Part of the answer already reached the client; retrying
+                    # would duplicate or corrupt it.
+                    raise
                 continue
+
+        if not emitted_any:
+            # Some providers (notably free-model routers) can return an empty
+            # stream. Fall back to a non-streaming completion so the user still
+            # gets an answer.
+            try:
+                result = await self.route(
+                    messages=messages,
+                    request_type=request_type,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    preferred_model=preferred_model,
+                )
+            except Exception as e:
+                logger.warning("non_streaming_fallback_failed", error=str(e))
+            else:
+                if result.get("content", "").strip():
+                    yield result["content"]
+                    return
 
         if last_error is None:
             raise ConnectionError(

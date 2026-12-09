@@ -180,9 +180,17 @@ async def test_router_backward_compat():
 class _RecordingProvider:
     """Minimal provider that records the model passed on each call."""
 
-    def __init__(self, name: str = "openrouter", fail: bool = False):
+    def __init__(
+        self,
+        name: str = "openrouter",
+        fail: bool = False,
+        stream_tokens: list[str] | None = None,
+        chat_content: str | None = None,
+    ):
         self.name = name
         self.fail = fail
+        self.stream_tokens = stream_tokens
+        self.chat_content = chat_content
         self.chat_models: list[str | None] = []
         self.stream_models: list[str | None] = []
 
@@ -195,8 +203,9 @@ class _RecordingProvider:
         self.chat_models.append(model)
         if self.fail:
             raise ConnectionError(f"{self.name} down")
+        content = self.chat_content if self.chat_content is not None else f"answer from {self.name}"
         return ChatResponse(
-            content=f"answer from {self.name}",
+            content=content,
             model=f"{self.name}/{model or 'default'}",
             usage=UsageInfo(),
             provider=self.name,
@@ -206,7 +215,13 @@ class _RecordingProvider:
         self.stream_models.append(model)
         if self.fail:
             raise ConnectionError(f"{self.name} down")
-        yield f"answer from {self.name}"
+        tokens = (
+            self.stream_tokens
+            if self.stream_tokens is not None
+            else [f"answer from {self.name}"]
+        )
+        for token in tokens:
+            yield token
 
     async def get_available_models(self):
         return []
@@ -268,6 +283,61 @@ async def test_provider_manager_route_stream_passes_selected_model():
 
     assert tokens == ["answer from openrouter"]
     assert provider.stream_models == ["google/gemma-4-26b-a4b-it:free"]
+
+
+@pytest.mark.asyncio
+async def test_route_stream_falls_back_when_provider_streams_nothing():
+    from src.llm.manager import ProviderManager
+
+    manager = ProviderManager()
+    empty = _RecordingProvider("openrouter", stream_tokens=[])
+    fallback = _RecordingProvider("ollama")
+    manager._providers = {"openrouter": empty, "ollama": fallback}
+    manager._fallback_chain = ["openrouter", "ollama"]
+    manager._active_model = "openrouter/google/gemma-4-26b-a4b-it:free"
+
+    tokens = [token async for token in manager.route_stream([{"role": "user", "content": "hi"}])]
+
+    assert tokens == ["answer from ollama"]
+    assert empty.stream_models == ["google/gemma-4-26b-a4b-it:free"]
+    assert fallback.stream_models == [None]
+
+
+@pytest.mark.asyncio
+async def test_route_stream_uses_non_streaming_fallback_when_all_streams_empty():
+    from src.llm.manager import ProviderManager
+
+    manager = ProviderManager()
+    provider = _RecordingProvider(
+        "openrouter",
+        stream_tokens=[],
+        chat_content="non-streaming answer",
+    )
+    manager._providers = {"openrouter": provider}
+    manager._fallback_chain = ["openrouter"]
+    manager._active_model = "openrouter/openrouter/free"
+
+    tokens = [token async for token in manager.route_stream([{"role": "user", "content": "hi"}])]
+
+    assert tokens == ["non-streaming answer"]
+    assert provider.chat_models == ["openrouter/free"]
+
+
+@pytest.mark.asyncio
+async def test_route_skips_empty_content():
+    from src.llm.manager import ProviderManager
+
+    manager = ProviderManager()
+    empty = _RecordingProvider("openrouter", chat_content="")
+    fallback = _RecordingProvider("ollama")
+    manager._providers = {"openrouter": empty, "ollama": fallback}
+    manager._fallback_chain = ["openrouter", "ollama"]
+    manager._active_model = "openrouter/openrouter/free"
+
+    result = await manager.route([{"role": "user", "content": "hi"}])
+
+    assert result["content"] == "answer from ollama"
+    assert empty.chat_models == ["openrouter/free"]
 
 
 @pytest.mark.asyncio
