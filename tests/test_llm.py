@@ -249,6 +249,7 @@ async def test_provider_manager_passes_selected_model_to_preferred_provider():
 
     assert provider.chat_models == ["google/gemma-4-26b-a4b-it:free"]
     assert result["model"] == "openrouter/google/gemma-4-26b-a4b-it:free"
+    assert manager.last_model == "openrouter/google/gemma-4-26b-a4b-it:free"
 
 
 @pytest.mark.asyncio
@@ -283,6 +284,7 @@ async def test_provider_manager_route_stream_passes_selected_model():
 
     assert tokens == ["answer from openrouter"]
     assert provider.stream_models == ["google/gemma-4-26b-a4b-it:free"]
+    assert manager.last_model == "openrouter/google/gemma-4-26b-a4b-it:free"
 
 
 @pytest.mark.asyncio

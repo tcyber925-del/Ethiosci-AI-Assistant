@@ -279,6 +279,7 @@ class TutorNode:
                 queue.put_nowait(TokenChunk(delta=token, node="tutor"))
                 content += token
             queue.put_nowait(TokenChunk(delta="", node="tutor", done=True))
+            state.model_used = self.router.last_model or self.router.active_model
         else:
             result = await self.router.route(
                 messages, request_type="tutor", temperature=0.7, max_tokens=2048

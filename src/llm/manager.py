@@ -22,6 +22,8 @@ class ProviderManager:
         self._providers: dict[str, LLMProvider] = {}
         self._fallback_chain: list[str] = []
         self._active_model: str = settings.ollama_chat_model
+        # Model that actually served the last successful call, for UI metadata.
+        self.last_model: str = ""
         self._registry = ModelRegistry()
         self.breakers: dict[str, CircuitBreaker] = {}
         self._init_providers()
@@ -164,6 +166,7 @@ class ProviderManager:
                 breaker.record_success()
                 latency = int((time.monotonic() - start_time) * 1000)
 
+                self.last_model = response.model
                 logger.info(
                     "provider_manager_success",
                     model=response.model,
@@ -256,6 +259,15 @@ class ProviderManager:
                     yield token
                 if emitted == 0:
                     raise RuntimeError(f"{provider_name} stream returned no tokens")
+                stream_model = (
+                    provider_model
+                    or getattr(provider, "_model", None)
+                    or getattr(provider, "_default_model", None)
+                    or ""
+                )
+                self.last_model = (
+                    f"{provider_name}/{stream_model}" if stream_model else provider_name
+                )
                 breaker.record_success()
                 return  # success
             except Exception as e:

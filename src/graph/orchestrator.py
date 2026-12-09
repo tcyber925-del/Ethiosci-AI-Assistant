@@ -300,7 +300,9 @@ async def run_graph(
     return GraphOutput(
         answer=result.get("draft", ""),
         model_used=result.get("model_used", ""),
-        confidence=result.get("confidence", 0.0),
+        # Groundedness is the verifier's score for the actual answer; fall back
+        # to the tutor's own confidence when verification did not run.
+        confidence=result.get("groundedness_score") or result.get("confidence", 0.0),
         sources=sources[:3],
         status=result.get("status", "pending"),
         requires_teacher_review=result.get("requires_teacher_review", False),

@@ -67,6 +67,14 @@ class ModelRouter:
     def manager(self) -> ProviderManager:
         return self._manager
 
+    @property
+    def active_model(self) -> str:
+        return self._manager.active_model
+
+    @property
+    def last_model(self) -> str:
+        return self._manager.last_model
+
     def _estimate_confidence(self, response_content: str) -> float:
         content_lower = response_content.lower()
         uncertainty_indicators = [
