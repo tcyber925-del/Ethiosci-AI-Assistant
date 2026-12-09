@@ -3,8 +3,10 @@ from typing import Optional
 from pydantic_settings import BaseSettings
 
 # Free OpenRouter model used as the fallback when OLLAMA/OpenRouter defaults are
-# unavailable. Override with OPENROUTER_DEFAULT_MODEL to pin a paid model.
-DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free"
+# unavailable. "openrouter/free" is OpenRouter's auto-router across its free
+# models, which avoids pinning to a single free model that can be rate-limited.
+# Override with OPENROUTER_DEFAULT_MODEL to pin a paid model.
+DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 
 
 class Settings(BaseSettings):

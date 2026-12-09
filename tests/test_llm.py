@@ -318,7 +318,7 @@ def test_openrouter_defaults_to_free_model_when_unset(monkeypatch):
     provider = OpenRouterProvider()
 
     assert provider._model == DEFAULT_OPENROUTER_MODEL
-    assert provider._model.endswith(":free")
+    assert DEFAULT_OPENROUTER_MODEL.endswith(":free") or DEFAULT_OPENROUTER_MODEL == "openrouter/free"
 
 
 @pytest.mark.asyncio
