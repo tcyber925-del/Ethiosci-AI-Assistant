@@ -106,7 +106,45 @@ class TestLazyBm25Build:
         adapter.build_bm25_index.assert_not_awaited()
 
 
-class TestHybridSearchAwait:
+class TestHybridSearchDegradation:
+    async def test_embedding_failure_falls_back_to_bm25(self, tmp_index):
+        """A failing embedding provider must not abort retrieval when BM25 works."""
+        vector_store = MagicMock()
+        vector_store._use_pgvector = False
+        vector_store.query = AsyncMock()
+
+        adapter = _make_adapter(vector_store, tmp_index)
+        adapter.embedder.embed_text.side_effect = RuntimeError("embedding provider down")
+        tmp_index.build(
+            documents=[
+                "chlorophyll absorbs light energy during photosynthesis",
+                "mitochondria produce ATP through cellular respiration",
+            ],
+            ids=["bio-1", "bio-2"],
+            metadatas=[{"grade_level": 9}, {"grade_level": 9}],
+        )
+
+        results = await adapter.search("chlorophyll photosynthesis", n_results=2)
+
+        assert results
+        assert "chlorophyll" in results[0].content
+        vector_store.query.assert_not_awaited()
+        assert adapter._dense_unavailable is True
+
+    async def test_dense_failure_is_not_retried_within_request(self, tmp_index):
+        vector_store = MagicMock()
+        vector_store._use_pgvector = False
+        vector_store.query = AsyncMock()
+
+        adapter = _make_adapter(vector_store, tmp_index)
+        adapter.embedder.embed_text.side_effect = RuntimeError("embedding provider down")
+        tmp_index.build(documents=["chlorophyll absorbs light"], ids=["bio-1"], metadatas=[{}])
+
+        await adapter.search("chlorophyll", n_results=1)
+        await adapter.search("photosynthesis", n_results=1)
+
+        assert adapter.embedder.embed_text.await_count == 1
+
     async def test_hybrid_search_builds_bm25_in_running_loop(self, tmp_index):
         pg = AsyncMock()
         pg.get_all.return_value = {

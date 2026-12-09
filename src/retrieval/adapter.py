@@ -83,6 +83,9 @@ class VectorStoreAdapter:
         self.use_hybrid = use_hybrid
         self.dense_weight = dense_weight
         self.bm25_weight = bm25_weight
+        # Set after the first dense failure so a request does not retry a dead
+        # embedding provider for every grade-level search round.
+        self._dense_unavailable = False
 
     async def search(
         self,
@@ -107,7 +110,21 @@ class VectorStoreAdapter:
 
         fetch_k = max(n_results * 2, 10)
 
-        dense_results = await self._dense_search_raw(query, fetch_k, filter_obj)
+        # Dense retrieval depends on an external embedding provider. When that
+        # provider is unavailable (no credits, missing endpoint, invalid model),
+        # still answer from the lexical BM25 index instead of failing the request.
+        dense_results: list[dict] = []
+        if not self._dense_unavailable:
+            try:
+                dense_results = await self._dense_search_raw(query, fetch_k, filter_obj)
+            except Exception:
+                self._dense_unavailable = True
+                logger.warning(
+                    "dense_search_failed_using_bm25",
+                    query_preview=query[:50],
+                    exc_info=True,
+                )
+
         bm25_results = await self._bm25_search_raw(
             query, fetch_k, grade_level, source_type, subject
         )
