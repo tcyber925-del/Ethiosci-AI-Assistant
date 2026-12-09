@@ -310,6 +310,17 @@ async def test_anthropic_provider_honors_model_override():
     assert kwargs["model"] == "claude-test"
 
 
+def test_openrouter_defaults_to_free_model_when_unset(monkeypatch):
+    from src.config import DEFAULT_OPENROUTER_MODEL, settings
+    from src.llm.providers.openrouter import OpenRouterProvider
+
+    monkeypatch.setattr(settings, "openrouter_default_model", "")
+    provider = OpenRouterProvider()
+
+    assert provider._model == DEFAULT_OPENROUTER_MODEL
+    assert provider._model.endswith(":free")
+
+
 @pytest.mark.asyncio
 async def test_ollama_provider_honors_model_override():
     from src.llm.providers.ollama import OllamaProvider

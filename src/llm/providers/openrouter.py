@@ -4,7 +4,7 @@ import httpx
 import structlog
 from openai import AsyncOpenAI
 
-from src.config import settings
+from src.config import DEFAULT_OPENROUTER_MODEL, settings
 from src.llm.providers.base import ChatResponse, UsageInfo
 from src.llm.providers.openai_provider import OpenAIProvider
 
@@ -17,7 +17,7 @@ class OpenRouterProvider(OpenAIProvider):
     def __init__(self):
         self._name = "openrouter"
         self._api_key = settings.openrouter_api_key or ""
-        self._model = settings.openrouter_default_model or "openai/gpt-4o"
+        self._model = settings.openrouter_default_model or DEFAULT_OPENROUTER_MODEL
         self._base_url = settings.openrouter_base_url
         self._client: AsyncOpenAI | None = None
         self._healthy: bool | None = None

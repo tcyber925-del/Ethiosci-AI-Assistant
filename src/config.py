@@ -2,6 +2,10 @@ from typing import Optional
 
 from pydantic_settings import BaseSettings
 
+# Free OpenRouter model used as the fallback when OLLAMA/OpenRouter defaults are
+# unavailable. Override with OPENROUTER_DEFAULT_MODEL to pin a paid model.
+DEFAULT_OPENROUTER_MODEL = "google/gemma-4-26b-a4b-it:free"
+
 
 class Settings(BaseSettings):
     app_name: str = "EthioSci"
@@ -25,7 +29,7 @@ class Settings(BaseSettings):
 
     openrouter_api_key: Optional[str] = None
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    openrouter_default_model: str = "openai/gpt-4o"
+    openrouter_default_model: str = DEFAULT_OPENROUTER_MODEL
     openrouter_embed_model: str = "nvidia/nemotron-3-embed-1b:free"
     jina_api_key: Optional[str] = None
     jina_reranker_base_url: str = "https://api.jina.ai/v1"
