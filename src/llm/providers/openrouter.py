@@ -11,10 +11,15 @@ from src.llm.providers.openai_provider import OpenAIProvider
 
 logger = structlog.get_logger()
 
-# A free chat model known to work with this account. Used when the selected
-# model needs credits (402). Avoid OpenRouter's auto-router here: it can select
-# non-chat free models (e.g. music generation) that return empty content.
-FREE_FALLBACK_MODEL = "google/gemma-4-26b-a4b-it:free"
+# Free chat models known to work with this account. Used when the selected
+# model is rate-limited or needs credits (402/429). Avoid OpenRouter's
+# auto-router here: it can select non-chat free models (e.g. music generation)
+# that return empty content.
+FREE_FALLBACK_CHAIN = (
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-26b-a4b-it:free",
+)
+FREE_FALLBACK_MODEL = FREE_FALLBACK_CHAIN[0]
 
 # Backoff for upstream 429s. OpenRouter's shared free pool clears quickly.
 _RETRY_DELAYS = (2.0, 5.0)
@@ -41,10 +46,9 @@ class OpenRouterProvider(OpenAIProvider):
         }
 
     def _candidates(self, selected_model: str) -> list[str]:
-        candidates = [selected_model]
-        if selected_model != FREE_FALLBACK_MODEL:
-            candidates.append(FREE_FALLBACK_MODEL)
-        return candidates
+        return [selected_model] + [
+            model for model in FREE_FALLBACK_CHAIN if model != selected_model
+        ]
 
     async def chat(
         self,

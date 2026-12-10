@@ -6,7 +6,7 @@ from pydantic_settings import BaseSettings
 # unavailable. "openrouter/free" is OpenRouter's auto-router across its free
 # models, which avoids pinning to a single free model that can be rate-limited.
 # Override with OPENROUTER_DEFAULT_MODEL to pin a paid model.
-DEFAULT_OPENROUTER_MODEL = "openrouter/free"
+DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 
 
 class Settings(BaseSettings):
