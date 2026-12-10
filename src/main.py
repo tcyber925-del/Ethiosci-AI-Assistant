@@ -537,6 +537,31 @@ async def metrics_endpoint():
     return registry.prometheus_text()
 
 
+async def _run_telegram_update(
+    tg_app,
+    update,
+    locks: dict,
+    counts: dict,
+) -> None:
+    """Handle one update, serializing updates from the same chat."""
+    chat = getattr(update, "effective_chat", None)
+    key = getattr(chat, "id", None)
+    if key is None:
+        await tg_app.process_update(update)
+        return
+
+    lock = locks.setdefault(key, asyncio.Lock())
+    counts[key] = counts.get(key, 0) + 1
+    try:
+        async with lock:
+            await tg_app.process_update(update)
+    finally:
+        counts[key] -= 1
+        if counts[key] == 0:
+            counts.pop(key, None)
+            locks.pop(key, None)
+
+
 @app.post("/webhook")
 async def telegram_webhook(request: Request):
     tg_app = getattr(app.state, "telegram_bot", None)
@@ -554,7 +579,21 @@ async def telegram_webhook(request: Request):
 
     json_data = await request.json()
     update = Update.de_json(json_data, tg_app.bot)
-    await tg_app.process_update(update)
+
+    # Telegram times out webhooks after ~60s. Answering a science question can
+    # take longer than that, so acknowledge now and work in the background.
+    if not hasattr(app.state, "telegram_chat_locks"):
+        app.state.telegram_chat_locks = {}
+        app.state.telegram_chat_counts = {}
+    tg_app.create_task(
+        _run_telegram_update(
+            tg_app,
+            update,
+            app.state.telegram_chat_locks,
+            app.state.telegram_chat_counts,
+        ),
+        update=update,
+    )
     return Response(status_code=200, content='{"ok":true}')
 
 
