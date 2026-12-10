@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 
 import httpx
@@ -10,15 +11,17 @@ from src.llm.providers.openai_provider import OpenAIProvider
 
 logger = structlog.get_logger()
 
-# OpenRouter's built-in router across its free models. Used as a last-resort
-# retry when the configured model is rate-limited (429) or needs credits (402).
-FREE_ROUTER_MODEL = "openrouter/free"
+# A free chat model known to work with this account. Used when the selected
+# model needs credits (402). Avoid OpenRouter's auto-router here: it can select
+# non-chat free models (e.g. music generation) that return empty content.
+FREE_FALLBACK_MODEL = "google/gemma-4-26b-a4b-it:free"
+
+# Backoff for upstream 429s. OpenRouter's shared free pool clears quickly.
+_RETRY_DELAYS = (2.0, 5.0)
 
 
-def _is_capacity_error(exc: Exception) -> bool:
-    """True for provider errors that another model may be able to serve."""
-    status_code = getattr(exc, "status_code", None)
-    return status_code in (402, 429)
+def _status_code(exc: Exception) -> int | None:
+    return getattr(exc, "status_code", None)
 
 
 class OpenRouterProvider(OpenAIProvider):
@@ -37,6 +40,12 @@ class OpenRouterProvider(OpenAIProvider):
             "X-Title": "EthioSci",
         }
 
+    def _candidates(self, selected_model: str) -> list[str]:
+        candidates = [selected_model]
+        if selected_model != FREE_FALLBACK_MODEL:
+            candidates.append(FREE_FALLBACK_MODEL)
+        return candidates
+
     async def chat(
         self,
         messages: list[dict],
@@ -46,38 +55,60 @@ class OpenRouterProvider(OpenAIProvider):
     ) -> ChatResponse:
         client = self._get_client()
         selected_model = model or self._model
-        try:
-            response = await client.chat.completions.create(
-                model=selected_model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                extra_headers=self._extra_headers,
-            )
-        except Exception as exc:
-            if selected_model == FREE_ROUTER_MODEL or not _is_capacity_error(exc):
-                raise
-            logger.warning(
-                "openrouter_model_capacity_error_retrying_free_router",
-                model=selected_model,
-                status_code=getattr(exc, "status_code", None),
-            )
-            selected_model = FREE_ROUTER_MODEL
-            response = await client.chat.completions.create(
-                model=selected_model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                extra_headers=self._extra_headers,
-            )
-        content = response.choices[0].message.content or ""
-        usage: UsageInfo = {"total_tokens": response.usage.total_tokens if response.usage else 0}
-        return ChatResponse(
-            content=content,
-            model=f"{self._name}/{selected_model}",
-            usage=usage,
-            provider=self._name,
-        )
+        last_exc: Exception | None = None
+
+        for candidate in self._candidates(selected_model):
+            for attempt in range(len(_RETRY_DELAYS) + 1):
+                if attempt:
+                    await asyncio.sleep(_RETRY_DELAYS[attempt - 1])
+                try:
+                    response = await client.chat.completions.create(
+                        model=candidate,
+                        messages=messages,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        extra_headers=self._extra_headers,
+                    )
+                except Exception as exc:
+                    last_exc = exc
+                    status = _status_code(exc)
+                    if status == 429 and attempt < len(_RETRY_DELAYS):
+                        logger.warning(
+                            "openrouter_rate_limited_retrying",
+                            model=candidate,
+                            attempt=attempt + 1,
+                        )
+                        continue
+                    if status in (402, 429) and candidate != FREE_FALLBACK_MODEL:
+                        logger.warning(
+                            "openrouter_model_unavailable_trying_free_fallback",
+                            model=candidate,
+                            status_code=status,
+                        )
+                        break
+                    raise
+
+                content = response.choices[0].message.content or ""
+                if content.strip():
+                    usage: UsageInfo = {
+                        "total_tokens": response.usage.total_tokens if response.usage else 0
+                    }
+                    return ChatResponse(
+                        content=content,
+                        model=f"{self._name}/{candidate}",
+                        usage=usage,
+                        provider=self._name,
+                    )
+
+                last_exc = RuntimeError(
+                    f"OpenRouter model {candidate} returned empty content"
+                )
+                logger.warning("openrouter_empty_content", model=candidate)
+                break
+
+        if last_exc:
+            raise last_exc
+        raise RuntimeError("OpenRouter returned empty content")
 
     async def generate_embedding(self, text: str) -> list[float]:
         embeddings = await self.generate_embeddings([text])
@@ -103,36 +134,67 @@ class OpenRouterProvider(OpenAIProvider):
     ) -> AsyncGenerator[str, None]:
         client = self._get_client()
         selected_model = model or self._model
-        try:
-            stream = await client.chat.completions.create(
-                model=selected_model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                extra_headers=self._extra_headers,
-                stream=True,
-            )
-        except Exception as exc:
-            if selected_model == FREE_ROUTER_MODEL or not _is_capacity_error(exc):
-                raise
-            logger.warning(
-                "openrouter_model_capacity_error_retrying_free_router",
-                model=selected_model,
-                status_code=getattr(exc, "status_code", None),
-            )
-            selected_model = FREE_ROUTER_MODEL
-            stream = await client.chat.completions.create(
-                model=selected_model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                extra_headers=self._extra_headers,
-                stream=True,
-            )
-        async for chunk in stream:
-            delta = chunk.choices[0].delta if chunk.choices else None
-            if delta and delta.content:
-                yield delta.content
+        last_exc: Exception | None = None
+
+        for candidate in self._candidates(selected_model):
+            for attempt in range(len(_RETRY_DELAYS) + 1):
+                if attempt:
+                    await asyncio.sleep(_RETRY_DELAYS[attempt - 1])
+                try:
+                    stream = await client.chat.completions.create(
+                        model=candidate,
+                        messages=messages,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        extra_headers=self._extra_headers,
+                        stream=True,
+                    )
+                except Exception as exc:
+                    last_exc = exc
+                    status = _status_code(exc)
+                    if status == 429 and attempt < len(_RETRY_DELAYS):
+                        logger.warning(
+                            "openrouter_rate_limited_retrying",
+                            model=candidate,
+                            attempt=attempt + 1,
+                        )
+                        continue
+                    if status in (402, 429) and candidate != FREE_FALLBACK_MODEL:
+                        logger.warning(
+                            "openrouter_model_unavailable_trying_free_fallback",
+                            model=candidate,
+                            status_code=status,
+                        )
+                        break
+                    raise
+
+                emitted = 0
+                try:
+                    async for chunk in stream:
+                        delta = chunk.choices[0].delta if chunk.choices else None
+                        if delta and delta.content:
+                            emitted += 1
+                            yield delta.content
+                except Exception as exc:
+                    if emitted:
+                        raise
+                    last_exc = exc
+                    logger.warning(
+                        "openrouter_stream_failed_before_output",
+                        model=candidate,
+                        error=str(exc),
+                    )
+                    break
+
+                if emitted:
+                    return
+                last_exc = RuntimeError(f"OpenRouter model {candidate} returned empty stream")
+                logger.warning("openrouter_empty_stream", model=candidate)
+                break
+
+        if last_exc:
+            raise last_exc
+        raise RuntimeError("OpenRouter returned empty stream")
 
     async def is_available(self) -> bool:
         available = bool(self._api_key)

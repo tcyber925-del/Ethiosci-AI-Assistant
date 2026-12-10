@@ -123,7 +123,7 @@ class ProviderManager:
         """Route a request through the provider chain with fallback."""
         start_time = time.monotonic()
         model_to_use = preferred_model or self._active_model
-        last_error = None
+        errors: list[str] = []
         skipped: list[str] = []
 
         if "/" not in model_to_use:
@@ -182,26 +182,27 @@ class ProviderManager:
                     "usage": response.usage,
                 }
             except Exception as e:
-                last_error = str(e)
+                error = str(e)
+                errors.append(f"{provider_name}: {error[:240]}")
                 breaker.record_failure()
                 logger.warning(
                     "provider_manager_provider_failed",
                     provider=provider_name,
-                    error=last_error,
+                    error=error,
                 )
                 continue
 
         latency = int((time.monotonic() - start_time) * 1000)
         logger.error(
             "provider_manager_all_failed",
-            error=last_error,
+            errors=errors,
             latency_ms=latency,
         )
-        if last_error is None:
+        if not errors:
             raise ConnectionError(
                 f"All LLM providers failed (none was attempted; skipped: {skipped})"
             )
-        raise ConnectionError(f"All LLM providers failed. Last error: {last_error}")
+        raise ConnectionError(f"All LLM providers failed. Errors: {'; '.join(errors)}")
 
     async def route_stream(
         self,
@@ -213,7 +214,7 @@ class ProviderManager:
     ) -> AsyncGenerator[str, None]:
         """Stream a response through the provider chain with fallback."""
         model_to_use = preferred_model or self._active_model
-        last_error = None
+        errors: list[str] = []
         skipped: list[str] = []
 
         if "/" not in model_to_use:
@@ -271,12 +272,13 @@ class ProviderManager:
                 breaker.record_success()
                 return  # success
             except Exception as e:
-                last_error = str(e)
+                error = str(e)
+                errors.append(f"stream {provider_name}: {error[:240]}")
                 breaker.record_failure()
                 logger.warning(
                     "provider_manager_stream_failed",
                     provider=provider_name,
-                    error=last_error,
+                    error=error,
                 )
                 if emitted:
                     # Part of the answer already reached the client; retrying
@@ -297,17 +299,20 @@ class ProviderManager:
                     preferred_model=preferred_model,
                 )
             except Exception as e:
+                errors.append(f"non-streaming: {str(e)[:240]}")
                 logger.warning("non_streaming_fallback_failed", error=str(e))
             else:
                 if result.get("content", "").strip():
                     yield result["content"]
                     return
 
-        if last_error is None:
+        if not errors:
             raise ConnectionError(
                 f"All LLM providers failed for streaming (none was attempted; skipped: {skipped})"
             )
-        raise ConnectionError(f"All LLM providers failed for streaming. Last error: {last_error}")
+        raise ConnectionError(
+            f"All LLM providers failed for streaming. Errors: {'; '.join(errors)}"
+        )
 
     async def check_health(self) -> dict:
         """Check health of all providers."""

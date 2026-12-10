@@ -271,6 +271,26 @@ async def test_provider_manager_fallback_uses_provider_default_model():
 
 
 @pytest.mark.asyncio
+async def test_provider_manager_reports_every_provider_error():
+    from src.llm.manager import ProviderManager
+
+    manager = ProviderManager()
+    manager._providers = {
+        "openrouter": _RecordingProvider("openrouter", fail=True),
+        "ollama": _RecordingProvider("ollama", fail=True),
+    }
+    manager._fallback_chain = ["openrouter", "ollama"]
+    manager._active_model = "openrouter/google/gemma-4-26b-a4b-it:free"
+
+    with pytest.raises(ConnectionError) as excinfo:
+        await manager.route([{"role": "user", "content": "hi"}])
+
+    message = str(excinfo.value)
+    assert "openrouter: openrouter down" in message
+    assert "ollama: ollama down" in message
+
+
+@pytest.mark.asyncio
 async def test_provider_manager_route_stream_passes_selected_model():
     from src.llm.manager import ProviderManager
 
@@ -371,7 +391,7 @@ class _ProviderStatusError(Exception):
 
 
 @pytest.mark.asyncio
-async def test_openrouter_retries_free_router_on_rate_limit():
+async def test_openrouter_retries_same_model_on_rate_limit():
     from src.llm.providers.openrouter import OpenRouterProvider
 
     provider = OpenRouterProvider()
@@ -392,9 +412,36 @@ async def test_openrouter_retries_free_router_on_rate_limit():
     calls = provider._client.chat.completions.create.await_args_list
     assert [call.kwargs["model"] for call in calls] == [
         "google/gemma-4-26b-a4b-it:free",
-        "openrouter/free",
+        "google/gemma-4-26b-a4b-it:free",
     ]
-    assert result.model == "openrouter/openrouter/free"
+    assert result.model == "openrouter/google/gemma-4-26b-a4b-it:free"
+
+
+@pytest.mark.asyncio
+async def test_openrouter_falls_back_to_known_free_model_on_402():
+    from src.llm.providers.openrouter import FREE_FALLBACK_MODEL, OpenRouterProvider
+
+    provider = OpenRouterProvider()
+    provider._client = AsyncMock()
+    response = MagicMock()
+    response.choices = [MagicMock()]
+    response.choices[0].message.content = "answer"
+    response.usage.total_tokens = 12
+    provider._client.chat.completions.create = AsyncMock(
+        side_effect=[_ProviderStatusError(402), response]
+    )
+
+    result = await provider.chat(
+        [{"role": "user", "content": "hi"}],
+        model="google/gemma-4-31b-it:free",
+    )
+
+    calls = provider._client.chat.completions.create.await_args_list
+    assert [call.kwargs["model"] for call in calls] == [
+        "google/gemma-4-31b-it:free",
+        FREE_FALLBACK_MODEL,
+    ]
+    assert result.model == f"openrouter/{FREE_FALLBACK_MODEL}"
 
 
 @pytest.mark.asyncio
