@@ -18,11 +18,12 @@ its files are `scripts/ralph/prd.json` and `scripts/ralph/progress.txt`.
   2. Check out the PRD `branchName` (create it from `main` if missing).
   3. Pick the highest-priority story with `passes: false` and implement only that story.
   4. Run the quality checks below; fix until green.
-  5. Commit everything as `feat: [Story ID] - [Story Title]`.
-  6. Set `passes: true` for that story in `prd.json`.
-  7. Append a progress entry (what, files changed, learnings) to `scripts/ralph/progress.txt` —
+  5. Set `passes: true` for that story in `prd.json`.
+  6. Append a progress entry (what, files changed, learnings) to `scripts/ralph/progress.txt` —
      never overwrite it. Add general, reusable patterns to `## Codebase Patterns` and to the
      nearest `AGENTS.md`.
+  7. Commit everything, including `prd.json` and `progress.txt`, as
+     `feat: [Story ID] - [Story Title]`.
 
 Ignore the "Obsidian PARA vault / `1-Projects/...`" path note in `RALPH.md`: in this repo the
 code is at the repository root.
