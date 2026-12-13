@@ -236,3 +236,61 @@ def test_missing_body_file_fails_cleanly():
     err = json.loads(proc.stderr)
     assert err["ok"] is False
     assert "cannot read" in err["error"]
+
+
+def test_empty_written_criteria_do_not_borrow_next_section():
+    """An empty criteria section must not take the next section's bullets."""
+    body = (
+        "## Acceptance criteria\n\n"
+        "## Suggested fix\n- Validate the path.\n- Add a test.\n"
+    )
+    proc = run_gate(body)
+
+    assert proc.returncode == 1, proc.stderr
+    assert json.loads(proc.stdout)["ready"] is False
+
+
+def test_empty_legacy_criteria_do_not_borrow_next_section():
+    body = (
+        "<!-- openhands-ai-triage:start -->\n**Acceptance criteria.**\n\n"
+        "**Non-goals.**\n- Not this.\n"
+        "<!-- openhands-ai-triage:end -->\n"
+    )
+    proc = run_gate(body)
+
+    assert proc.returncode == 1, proc.stderr
+    assert json.loads(proc.stdout)["ready"] is False
+
+
+def test_bare_checkboxes_are_not_criteria():
+    body = "## Acceptance criteria\n- [ ]\n- [x] \n1.\n"
+    proc = run_gate(body)
+
+    assert proc.returncode == 1, proc.stderr
+    assert json.loads(proc.stdout)["criteria"] == []
+
+
+def test_bold_line_after_criteria_is_not_a_criterion():
+    body = "## Acceptance criteria\n- First.\n**Rationale.**\n- Not a criterion.\n"
+    proc = run_gate(body)
+
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["criteria"] == ["First."]
+
+
+def test_wrapped_criteria_are_joined():
+    """An indented continuation belongs to its criterion and does not end the list."""
+    body = (
+        "## Acceptance criteria\n"
+        "1. `count` prints the number of open tasks\n"
+        "   and exits 0.\n"
+        "2. Tests cover an empty store.\n\n"
+        "Note: keep it small.\n"
+    )
+    proc = run_gate(body)
+
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["criteria"] == [
+        "`count` prints the number of open tasks and exits 0.",
+        "Tests cover an empty store.",
+    ]

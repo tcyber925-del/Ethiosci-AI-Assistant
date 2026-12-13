@@ -198,7 +198,10 @@ _LEGACY_CRITERIA = re.compile(r"^\*\*Acceptance criteria\.?\*\*\s*$", re.IGNOREC
 _WRITTEN_CRITERIA = re.compile(
     r"^(?:#{1,6}\s*|\*\*)\s*acceptance criteria\s*:?\s*(?:\*\*)?\s*$", re.IGNORECASE
 )
-_ANY_LIST_ITEM = re.compile(r"^(?:[-*]\s*(?:\[[ xX]\]\s*)?|\d+\.\s*)(.+)$")
+_ANY_LIST_ITEM = re.compile(r"^(?:[-*]|\d+\.)\s+(?:\[[ xX]\](?:\s+|$))?(.*)$")
+# A heading or a bold-only line starts the next section, so a criteria section
+# that is empty must not borrow that section's list.
+_SECTION_HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+\*\*[.:]?$)")
 
 
 def _collect_list(lines: list[str], start: int) -> list[str]:
@@ -208,9 +211,18 @@ def _collect_list(lines: list[str], start: int) -> list[str]:
         stripped = line.strip()
         if not stripped:
             continue
+        if _SECTION_HEADING.match(stripped):
+            break
         match = _ANY_LIST_ITEM.match(stripped)
         if match:
-            criteria.append(match.group(1).strip())
+            text = match.group(1).strip()
+            # A bare `- [ ]` or `1.` states nothing a reviewer could check.
+            if text:
+                criteria.append(text)
+            continue
+        if criteria and line[:1].isspace():
+            # An indented line continues the criterion above it.
+            criteria[-1] = f"{criteria[-1]} {stripped}"
             continue
         # Any other content ends the list: both triage formats and written
         # criteria are followed by prose (rationale, disclosure) that is not
