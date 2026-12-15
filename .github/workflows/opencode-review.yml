@@ -16,7 +16,7 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
-          model: opencode/deepseek-v4-flash-free
+          model: opencode/deepseek-v4.1-flash-free
           prompt: |
             Review this pull request for code quality, bugs, and best practices.
             For each issue found, provide a ```diff suggestion block that can be
