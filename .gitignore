@@ -62,6 +62,8 @@ skills-lock.json
 # Superpowers brainstorming artifacts
 .superpowers/
 session-ses_*.md
+# Precomputed PR diff for the advisory reviewer
+.review/
 dashboard/test-results/
 .playwright-mcp/
 
