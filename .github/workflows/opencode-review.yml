@@ -104,6 +104,7 @@ jobs:
         run: |
           mkdir -p .review
           gh pr diff "$PR" > .review/pr.diff
+          [ -s .review/pr.diff ] || { echo "empty PR diff" >&2; exit 1; }
       - name: Run OpenCode review
         uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # github-v1.2.19
         env:
@@ -130,6 +131,7 @@ jobs:
                 ".env.*": "deny",
                 ".git/*": "deny",
                 ".git": "deny",
+                "**/.git/**": "deny",
                 "**/.env.example": "allow",
                 ".env.example": "allow"
               }
