@@ -787,3 +787,5 @@ vercel deploy --prod
 | Auth | Cookie-based JWT with refresh rotation + Redis JTI |
 | Rate limiting | 6-tier Redis-backed |
 | Circuit breaker | Per-provider (threshold=5, recovery_timeout=30s) |
+
+<!-- workflow test -->
