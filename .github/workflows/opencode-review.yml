@@ -105,9 +105,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.issue.number }}
         run: |
-          sha=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
-          git fetch origin "$sha" --depth=1
-          git checkout --detach "$sha"
+          # refs/pull/<n>/head is retained after merge and branch deletion,
+          # unlike the raw head SHA.
+          git fetch origin "refs/pull/$PR/head" --depth=1
+          git checkout --detach FETCH_HEAD
       - name: Capture PR diff
         env:
           GH_TOKEN: ${{ github.token }}
