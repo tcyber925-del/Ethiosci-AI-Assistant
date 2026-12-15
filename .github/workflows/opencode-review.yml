@@ -1,28 +1,49 @@
 name: opencode-review
+
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review]
+
 jobs:
   review:
+    # Fork PRs get no secrets (and OIDC claims would not match), so only run
+    # same-repo PRs — and only once they are out of draft.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: opencode-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     permissions:
       id-token: write
-      pull-requests: write
+      contents: read
+      pull-requests: read
+      issues: read
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout repository
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: anomalyco/opencode/github@latest
+      - name: Run OpenCode review
+        # SHA-pinned, matching the working config in ethioai-venture-website.
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # github-v1.2.19
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
-          model: opencode/deepseek-v4.1-flash-free
+          model: opencode/mimo-v2.6-flash-free
           prompt: |
-            Review this pull request for code quality, bugs, and best practices.
-            For each issue found, provide a ```diff suggestion block that can be
-            automatically applied. Follow the exact diff format:
-            ```diff
-            - old line
-            + new line
-            ```
-            Focus on issues that have clear, unambiguous fixes.
+            Review this pull request as an advisory reviewer: report findings only —
+            do not edit code, push commits, or submit formal approvals.
+            - Read AGENTS.md first and check the change against it: one issue = one
+              PR, no invented claims or metrics, no unapproved dependencies.
+            - Check for code quality issues and potential bugs.
+            - Cite file paths for each finding, ordered by severity. If nothing
+              needs attention, say so briefly.
+            - Work inside the checked-out repository only. If a command needs a
+              temporary directory, point TMPDIR at a directory inside the
+              workspace (`mkdir -p .tmp && TMPDIR=$PWD/.tmp ...`) rather than
+              using /tmp. Do NOT write outside the workspace: this job is
+              non-interactive, so a permission prompt for an external directory
+              is never answered and blocks until the job is killed.
+            - Running the suites is expected: `pytest tests/ -k "not slow"`,
+              `ruff check .`, `mypy src/`.
