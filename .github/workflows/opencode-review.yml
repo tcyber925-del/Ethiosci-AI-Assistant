@@ -2,77 +2,131 @@ name: opencode-review
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # `synchronize` re-reviews later pushes. `reopened`/`ready_for_review` were
+    # dropped upstream because they repeat an already-reviewed diff; ask for a
+    # re-review explicitly with `/opencode`.
+    types: [opened, synchronize]
+  # On-demand re-review: comment `/opencode` on any PR, including a merged one.
+  issue_comment:
+    types: [created]
 
 jobs:
-  review:
-    # Fork PRs get no secrets (and OIDC claims would not match), so only run
-    # same-repo PRs — and only once they are out of draft.
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft }}
+  # Decides whether the review may run, so the review job needs no status-check
+  # function (which would defeat `cancel-in-progress`).
+  guard:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.event.sender.type != 'Bot' &&
+       contains(toJSON(github.event.comment.body), '/opencode'))
     runs-on: ubuntu-latest
-    # 15-min cap was raised to 25 when review rounds grew past it (two runs
-    # killed at 15, `cancelled`, no comment posted). Steady-state rounds ran
-    # ~12–14 min, so 25 looked like headroom.
-    #
-    # It was not, and the job log shows why: the agent requested an
-    # `external_directory` permission for `/tmp/*`, whose default effect is
-    # `ask`. This job is non-interactive, so nobody answers — the agent sat
-    # blocked for 13.3 of the 25 minutes and was then killed by this timeout,
-    # posting nothing. Two consecutive runs on PR #26 did exactly that; the run
-    # that succeeded never touched /tmp at all.
-    #
-    # `anomalyco/opencode/github` exposes no permissions input, so the only
-    # config lever is a repo-level opencode.json — which would apply to every
-    # opencode session on this repo. Widening an advisory reviewer that is
-    # explicitly read-only is the wrong trade for a scratch directory. The
-    # prompt below instead tells it to stay inside the workspace, which removes
-    # the prompt rather than pre-approving it. Raising this cap further would
-    # only lengthen the stall; if it ever needs revisiting, raise it together
-    # with a real answer for permission prompts.
-    timeout-minutes: 25
-    concurrency:
-      group: opencode-review-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+    outputs:
+      allowed: ${{ steps.resolve.outputs.allowed }}
     permissions:
-      id-token: write
-      contents: read
       pull-requests: read
-      issues: read
     steps:
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTOR_TYPE: ${{ github.event.sender.type }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          ACTOR: ${{ github.event.comment.user.login }}
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          set -u
+          deny() { echo "allowed=false" >> "$GITHUB_OUTPUT"; echo "$1"; exit 0; }
+          allow() { echo "allowed=true" >> "$GITHUB_OUTPUT"; }
+
+          if [ "$EVENT" = "pull_request" ]; then
+            [ "$ACTOR_TYPE" != "Bot" ] || deny "bot actor"
+            [ "$HEAD_REPO" = "${{ github.repository }}" ] || deny "fork PR"
+            [ "$DRAFT" = "true" ] && deny "draft PR"
+            allow
+            exit 0
+          fi
+
+          # Token match, case-insensitive. `/oc` is deliberately unsupported.
+          grep -qiE '(^|[[:space:]"`])/opencode([[:space:]"`]|[.,!?;:]|$)' <<< "$BODY" \
+            || deny "no /opencode command"
+
+          # `/opencode auto-fix` belongs to opencode-fix.yml.
+          grep -qiE '/opencode[[:space:]]+auto-fix' <<< "$BODY" \
+            && deny "auto-fix handled by opencode-fix.yml"
+
+          # A 404 means "not a collaborator"; anything else is a real failure.
+          if ! perm_json=$(gh api "repos/${{ github.repository }}/collaborators/$ACTOR/permission" 2>&1); then
+            case "$perm_json" in
+              *"Not Found"*|*404*) deny "not a collaborator" ;;
+              *) echo "permission lookup failed: $perm_json" >&2; exit 1 ;;
+            esac
+          fi
+          perm=$(printf '%s' "$perm_json" | jq -r '.permission // "none"')
+          case "$perm" in admin|write) ;; *) deny "permission $perm" ;; esac
+
+          head=$(gh api "repos/${{ github.repository }}/pulls/$PR_NUMBER" --jq '.head.repo.full_name') \
+            || { echo "PR lookup failed for #$PR_NUMBER" >&2; exit 1; }
+          [ "$head" = "${{ github.repository }}" ] || deny "fork PR"
+          allow
+
+  review:
+    needs: guard
+    if: needs.guard.outputs.allowed == 'true'
+    runs-on: ubuntu-latest
+    # Free-tier models spend most of a review waiting on inference; a large or
+    # stacked diff needs far more than 25 minutes.
+    timeout-minutes: 90
+    concurrency:
+      group: opencode-review-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
+    # No `id-token: write`: the action must not mint an App token.
+    # `contents: read` blocks pushes. `pull-requests: write` is required even
+    # though the action posts via issues.createComment: commenting on a PR
+    # thread needs it. `issues: write` covers that POST.
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      # Credentials must persist: with `use_github_token` the action skips its
+      # own configureGit, so its `git fetch origin <branch>` needs them.
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          persist-credentials: false
+          persist-credentials: true
       - name: Run OpenCode review
-        # SHA-pinned (ENG-87) — `latest` peels to the github-vX action line;
-        # Dependabot keeps this current.
         uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # github-v1.2.19
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # `edit` covers edit/write/apply_patch/multiedit. `bash` stays allowed
+          # because the review needs `git diff`; `contents: read` makes any
+          # dirty-tree push fail harmlessly instead of landing on the branch.
+          OPENCODE_CONFIG_CONTENT: |
+            {"permission": {"edit": "deny"}}
         with:
-          model: opencode/mimo-v2.6-flash-free
+          use_github_token: true
+          model: opencode/deepseek-v4.1-flash-free
           prompt: |
             Review this pull request as an advisory reviewer: report findings only —
             do not edit code, push commits, or submit formal approvals.
-            - Read AGENTS.md first and check the change against it: one issue = one
-              PR, no invented claims or metrics, no unapproved dependencies or
-              backend/database/CMS/auth, accessibility and semantic HTML preserved.
-            - Check for code quality issues and potential bugs.
-            - Cite file paths for each finding, ordered by severity. If nothing
-              needs attention, say so briefly.
-            - Work inside the checked-out repository only. If a command needs a
-              temporary directory, point TMPDIR (and any npm cache) at a
-              directory inside the workspace rather than using /tmp. Use the
-              full invocation, not just TMPDIR — an npm cache left on the
-              default path is both the same permission class and thousands of
-              files in `git status`:
-              `mkdir -p .tmp && TMPDIR=$PWD/.tmp npm_config_cache=$PWD/.tmp/npm npm test`
-              (and the same prefix for `npm run verify`).
-              Do NOT write to /tmp, /var/tmp, or any path outside the workspace.
-              This job is non-interactive: a permission prompt for an external
-              directory is never answered, so requesting one blocks until the
-              job is killed. See the timeout note above.
-              Running the suites is expected — `npm test` and `npm run verify`
-              are the documented way to check a change, and TMPDIR is the only
-              adjustment either needs. (Several suites build fixture
-              directories under the system temp dir.)
+            Read AGENTS.md first and check the change against this repository's rules:
+            - Python 3.12+, async everywhere (asyncpg, httpx); flag blocking calls in async paths.
+            - The product is EthioSci; subjects are biology, chemistry, physics, mathematics (Grades 7-12).
+            - Never log secrets, API keys, or student PII. SECRET_KEY/JWT_SECRET defaults must stay fatal at startup.
+            - Graph nodes use structlog, not stdlib logging.
+            - Telegram replies stay under 4096 characters (use _reply_long).
+            - Curriculum retrieval filters by grade_level, not topic (PDF chunks lack topic metadata).
+            - send_email() returns False silently when email_host is unset; callers must check it.
+            - Weak-topic detection runs after gamification and before session.commit().
+            - Tests must not require Redis or a live LLM (rate limiting is disabled in tests).
+            - No unapproved dependencies.
+            Then check for code quality issues and potential bugs.
+            Cite file paths for each finding, ordered by severity. If nothing needs attention, say so briefly.
+
+            Work from the diff and targeted file reads only. Do not run the full test
+            suite, typecheck, or lint: CI already gates those. If a test is needed to
+            reason about a change, run only that file: `pytest tests/<file> -q`.
