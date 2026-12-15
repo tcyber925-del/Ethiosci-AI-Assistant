@@ -110,20 +110,20 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
-          # V2 permission rules: this reviewer only reads. No shell (so it
-          # cannot read $OPENCODE_API_KEY or $GITHUB_TOKEN from the
-          # environment), no network tools (no exfiltration channel), no
-          # edits. The diff is precomputed in the step above.
+          # V1 permission rules (the action installs OpenCode V1): this
+          # reviewer only reads. No bash (so it cannot read
+          # $OPENCODE_API_KEY or $GITHUB_TOKEN from the environment), no
+          # network tools (no exfiltration channel), no edits. The diff is
+          # precomputed in the step above.
           OPENCODE_CONFIG_CONTENT: |
-            {"permissions": [
-              {"action": "edit", "resource": "*", "effect": "deny"},
-              {"action": "shell", "resource": "*", "effect": "deny"},
-              {"action": "webfetch", "resource": "*", "effect": "deny"},
-              {"action": "websearch", "resource": "*", "effect": "deny"},
-              {"action": "external_directory", "resource": "*", "effect": "deny"},
-              {"action": "read", "resource": "*.env", "effect": "deny"},
-              {"action": "read", "resource": "*.env.*", "effect": "deny"}
-            ]}
+            {"permission": {
+              "edit": "deny",
+              "bash": "deny",
+              "webfetch": "deny",
+              "websearch": "deny",
+              "external_directory": "deny",
+              "read": {"*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"}
+            }}
         with:
           use_github_token: true
           model: opencode/deepseek-v4.1-flash-free
