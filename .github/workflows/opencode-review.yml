@@ -145,5 +145,5 @@ jobs:
             Cite file paths for each finding, ordered by severity. If nothing needs attention, say so briefly.
 
             Work from the diff and targeted file reads only. The full PR diff is
-            precomputed at $REVIEW_DIFF (read it first). Do not run commands, tests,
+            precomputed at .review/pr.diff (read it first). Do not run commands, tests,
             typecheck, or lint: CI already gates those, and this reviewer has no shell.
