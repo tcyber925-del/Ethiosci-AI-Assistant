@@ -12,6 +12,7 @@ env/
 # Environment
 .env
 .env.local
+.env.production
 *.env
 .env.prod
 
