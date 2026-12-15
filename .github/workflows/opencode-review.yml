@@ -104,7 +104,6 @@ jobs:
         run: |
           mkdir -p .review
           gh pr diff "$PR" > .review/pr.diff
-          echo "REVIEW_DIFF=$PWD/.review/pr.diff" >> "$GITHUB_ENV"
       - name: Run OpenCode review
         uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # github-v1.2.19
         env:
@@ -114,7 +113,8 @@ jobs:
           # reviewer only reads. No bash (so it cannot read
           # $OPENCODE_API_KEY or $GITHUB_TOKEN from the environment), no
           # network tools (no exfiltration channel), no edits. The diff is
-          # precomputed in the step above.
+          # precomputed in the step above. Last matching rule wins, so the
+          # catch-all comes first and the denies follow.
           OPENCODE_CONFIG_CONTENT: |
             {"permission": {
               "edit": "deny",
@@ -122,7 +122,17 @@ jobs:
               "webfetch": "deny",
               "websearch": "deny",
               "external_directory": "deny",
-              "read": {"*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"}
+              "read": {
+                "*": "allow",
+                "**/.env": "deny",
+                "**/.env.*": "deny",
+                ".env": "deny",
+                ".env.*": "deny",
+                ".git/*": "deny",
+                ".git": "deny",
+                "**/.env.example": "allow",
+                ".env.example": "allow"
+              }
             }}
         with:
           use_github_token: true
