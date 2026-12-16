@@ -676,22 +676,14 @@ Main Menu
 
 ## Authentication
 
-The project uses cookie-based JWT authentication:
+The dashboard uses Clerk (`@clerk/nextjs`) for sign-in, sign-up and configured social providers such as Google. The FastAPI backend verifies the Clerk session JWT against Clerk's JWKS (`src/auth/clerk.py`) and resolves it to a local `User` row (`src/api/auth.py`).
 
-- **Access token** — Short-lived (15 min), stored in `access_token` cookie (path=/)
-- **Refresh token** — Long-lived (7 days), stored in `refresh_token` cookie (path=/auth/refresh)
-- **Refresh rotation** — Each refresh invalidates the old token and issues new pair
-- **Redis JTI revocation** — Token reuse detection via Redis `refresh:{jti}` key
-- **OTP flow** — Telegram → `/dashboard_login` generates OTP → `/auth/verify-otp` issues JWT
-- **Internal API key** — `X-API-Key` header for service-to-service auth
+- **Dashboard/API requests** — send `Authorization: Bearer <clerk-session-token>`.
+- **Role-first signup** — `/auth/signup-intent` → Clerk account → `/auth/complete-signup` → `/auth/onboarding`. See `docs/adr/0013-role-first-signup-wizard.md` and `docs/prd/auth-landing-redesign-spec.md`.
+- **Internal service auth** — `X-API-Key` header with `INTERNAL_API_KEY`.
+- **Telegram OTP login** — retired. The bot directs users to sign in through the dashboard.
 
-### Google OAuth (login & linking)
-
-- Flow: dashboard → `/auth/oauth/google/login?redirect=/classroom` (307 to Google, PKCE S256, state single-use in Redis) → callback validates `id_token` against cached Google JWKS, resolves or creates the user, and returns a one-time `ticket` to the dashboard → `/auth/oauth/claim` swaps the ticket for the standard cookie pair.
-- **Login** — new users are created from verified profile; an existing email (password/Telegram account) reveals via `?oauth_error=email_conflict` — no auto-merge.
-- **Linking** — start with `?link=1` while logged in (`oauth_accounts` row is added to the current user and authenticated immediately). Doing it anonymously returns `?oauth_error=login_required`.
-- `oauth_accounts` table: unique `(provider, provider_user_id)` and `(user_id, provider)`, so a Google account can only ever bind to one EthioSci user.
-- Requires `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET`, and `OAUTH_CALLBACK_BASE_URL` — defaults to `API_BASE_URL` (`{base}/auth/oauth/google/callback` is the exact redirect URI Google must match); errors surface as `not_configured` when unset.
+`CLERK_FRONTEND_API` must be configured for backend token verification.
 
 ## Testing
 
