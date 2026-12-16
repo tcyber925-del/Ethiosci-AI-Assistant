@@ -6,7 +6,7 @@
 
 ## Architecture
 
-New `src/core/retrieval/` package per KASCS Services pattern (CONTEXT.md §66-67).
+New `src/core/retrieval/` package per the [KASCS Services pattern](../../architecture.md#kascs-services-logical-packages-not-microservices).
 API router at `src/api/retrieval.py`.
 
 ```
@@ -49,7 +49,7 @@ class RetrievalResult(BaseModel):
 
 ## C2 — KnowledgeRouter (facade)
 
-Thin routing facade (CONTEXT.md §12-13) that wraps existing agentic pipeline + new KML gateway.
+Thin routing facade ([Knowledge Router](../../architecture.md#knowledge-router-facade)) that wraps existing agentic pipeline + new KML gateway.
 
 - `route(query, workspace_id, user_id)` → `RoutingPlan(layers, sources, strategy)`
 - For new KML consumers (Program D/E/F): routes through RetrievalGateway with workspace context
@@ -66,7 +66,7 @@ class RoutingPlan(BaseModel):
 
 ## C3 — EvidencePackage Engine
 
-New Pydantic model for KML path only (CONTEXT.md §48-49). The existing `EvidenceGraph` (`src/core/evidence/`) persists evidence for the Agentic RAG pipeline — EvidencePackage is a *response format*, not a storage model.
+New Pydantic model for the KML path only ([Evidence Package](../../architecture.md#evidence-package-kml-path-only)). The existing `EvidenceGraph` (`src/core/evidence/`) persists evidence for the Agentic RAG pipeline — EvidencePackage is a *response format*, not a storage model.
 
 Pipeline: `RetrievalResult[] → EvidencePackageBuilder → EvidencePackage`
 
@@ -89,7 +89,7 @@ class EvidencePackage(BaseModel):
 
 ## C4 — CitationFormatter
 
-Additive service (CONTEXT.md §84-85). Transforms EvidenceSource records into structured citations.
+Additive service ([Citation Engine](../../architecture.md#citation-engine-additive-citationformatter)). Transforms EvidenceSource records into structured citations.
 
 ```python
 class SourceCitation(BaseModel):

@@ -1,6 +1,6 @@
 # Error-Handling Audit — EthioSci Dashboard Frontend
 
-Date: 2026-08-11 · Mode: read-only audit · Task 01 of 17 (design: `docs/superpowers/specs/2026-08-11-error-handling-design.md`, plan: `docs/superpowers/plans/2026-08-11-error-handling.md`)
+Date: 2026-08-11 · Mode: read-only audit · Task 01 of 17 (design: `docs/superpowers/archive/specs/2026-08-11-error-handling-design.md`, plan: `docs/superpowers/archive/plans/2026-08-11-error-handling.md`)
 
 Scope: `dashboard/` (Next.js 14 App Router + next-intl en/am + vitest). Consumed by Tasks 08–13 (migrations + raw-error sweep).
 

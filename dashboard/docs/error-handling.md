@@ -3,7 +3,7 @@
 Shipped error layer for the EthioSci dashboard (Next.js 14 App Router). Read this file
 before touching any `catch`, `setError`, or `_fetch*` call site. Written against the
 shipped code (Tasks 02–15); the design spec lives at
-`../docs/superpowers/specs/2026-08-11-error-handling-design.md` and the audit at
+`docs/superpowers/archive/specs/2026-08-11-error-handling-design.md` and the audit at
 `../docs/error-handling-audit.md`.
 
 ## 1. The invariant
