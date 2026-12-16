@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EthioSci motion template</title>
+<!--
+  EthioSci motion template — every frame is a pure function of time.
+
+  CONTRACT (render.mjs depends on it):
+    window.DURATION  total duration in seconds (must match video.json durationSec)
+    window.seek(t)   draws the frame at time t (seconds). MUST be a pure function
+                     of time: no requestAnimationFrame, no Date.now(), no unseeded
+                     randomness. rAF is allowed only in the Play preview loop
+                     below, which merely calls seek(t).
+  Preview: open this file in a browser. Play/Replay drive seek(t) locally.
+-->
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/inter-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'Inter'; src: url('fonts/inter-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: block; }
+  @font-face { font-family: 'Anton'; src: url('fonts/anton-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'Spectral'; src: url('fonts/spectral-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'Noto Sans Ethiopic'; src: url('fonts/noto-sans-ethiopic-ethiopic-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+
+  html, body { margin: 0; height: 100%; background: #1a1a1a; overflow: hidden; }
+  #stage {
+    position: absolute; inset: 0; margin: auto;
+    width: 1920px; height: 1080px;
+    transform-origin: center center;
+    background: #0C0F0E;
+  }
+  #controls {
+    position: fixed; left: 16px; bottom: 16px; z-index: 10;
+    display: flex; gap: 8px; align-items: center;
+    font: 14px/1 system-ui, sans-serif;
+  }
+  #controls button {
+    padding: 8px 16px; border: 1px solid #14B8A6; border-radius: 6px;
+    background: rgba(12, 15, 14, 0.85); color: #14B8A6; cursor: pointer;
+  }
+  #t { color: #6B7280; padding: 8px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
+<div id="controls">
+  <button id="play">Play</button>
+  <button id="replay">Replay</button>
+  <span id="t">0.00s</span>
+</div>
+
+<script>
+'use strict';
+
+window.DURATION = 6; // seconds — keep in sync with video.json durationSec
+
+// ---- palette (see motion/MOTION.md) ----------------------------------------
+const INK = '#0C0F0E';
+const PAPER = '#FAFAFA';
+const TEAL = '#14B8A6';
+const TEAL_D = '#0D9488';
+
+// ---- easings (named curves from MOTION.md) ---------------------------------
+const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+// MOTION.md "Motion on twos": hold every change for 2 frames (15 slots/sec).
+function onTwos(t) { return Math.floor(t * 15) / 15; }
+
+/** Normalized progress of [t0,t1] at time t, clamped to [0,1]. */
+function span(t, t0, t1) {
+  return Math.min(1, Math.max(0, (t - t0) / (t1 - t0)));
+}
+
+/** mulberry32 PRNG — seeded, so seek(t) stays pure. */
+function rng(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a |= 0;
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---- scenes -----------------------------------------------------------------
+// Each scene draws itself for local time `lt` (seconds since scene start).
+// Replace the starter scenes with production content; keep the signatures.
+
+const scenes = [
+  {
+    start: 0, end: 3,
+    draw(ctx, lt) {
+      const p = easeOutExpo(span(lt, 0, 1.2));
+      ctx.fillStyle = INK;
+      ctx.fillRect(0, 0, 1920, 1080);
+      ctx.save();
+      ctx.globalAlpha = p;
+      ctx.translate(960, 540);
+      ctx.scale(0.9 + 0.1 * p, 0.9 + 0.1 * p);
+      ctx.fillStyle = TEAL;
+      ctx.font = '400 160px Anton, Impact, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('ETHIOSCI', 0, 0);
+      ctx.restore();
+    },
+  },
+  {
+    start: 3, end: 6,
+    draw(ctx, lt) {
+      const p = easeInOutCubic(span(lt, 0, 1.5));
+      ctx.fillStyle = INK;
+      ctx.fillRect(0, 0, 1920, 1080);
+      ctx.strokeStyle = TEAL;
+      ctx.lineWidth = 8;
+      const size = 200 + 300 * p;
+      ctx.strokeRect(960 - size / 2, 540 - size / 2, size, size);
+      ctx.fillStyle = PAPER;
+      ctx.font = '400 48px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('science, in code', 960, 540 + size / 2 + 80);
+    },
+  },
+];
+
+// ---- renderer ----------------------------------------------------------------
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+/** seek(t): draw the frame at time t seconds. Pure function of time. */
+window.seek = function seek(t) {
+  const time = Math.min(Math.max(onTwos(t), 0), window.DURATION);
+  const scene = scenes.find((s) => time >= s.start && time < s.end) ?? scenes[scenes.length - 1];
+  scene.draw(ctx, time - scene.start);
+};
+
+// ---- preview controls (never used during render) ----------------------------
+let rafId = null;
+let playStart = null;
+
+function stopPlay() {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+  rafId = null;
+  playStart = null;
+}
+
+function tick(now) {
+  if (playStart === null) playStart = now;
+  const t = (now - playStart) / 1000;
+  if (t >= window.DURATION) {
+    window.seek(window.DURATION);
+    document.getElementById('t').textContent = window.DURATION.toFixed(2) + 's';
+    stopPlay();
+    return;
+  }
+  window.seek(t);
+  document.getElementById('t').textContent = t.toFixed(2) + 's';
+  rafId = requestAnimationFrame(tick);
+}
+
+document.getElementById('play').addEventListener('click', () => {
+  if (rafId !== null) { stopPlay(); return; }
+  playStart = null;
+  rafId = requestAnimationFrame(tick);
+});
+
+document.getElementById('replay').addEventListener('click', () => {
+  stopPlay();
+  window.seek(0);
+  playStart = null;
+  rafId = requestAnimationFrame(tick);
+});
+
+// ---- responsive preview scaling (render uses a 1920x1080 viewport) ----------
+function fitStage() {
+  const stage = document.getElementById('stage');
+  const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+  stage.style.transform = `scale(${scale})`;
+}
+window.addEventListener('resize', fitStage);
+fitStage();
+
+window.seek(0);
+</script>
+</body>
+</html>

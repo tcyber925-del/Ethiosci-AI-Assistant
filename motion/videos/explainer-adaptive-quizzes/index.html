@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EthioSci explainer — adaptive quizzing</title>
+<!--
+  EthioSci motion template — every frame is a pure function of time.
+
+  CONTRACT (render.mjs depends on it):
+    window.DURATION  total duration in seconds (must match video.json durationSec)
+    window.seek(t)   draws the frame at time t (seconds). MUST be a pure function
+                     of time: no requestAnimationFrame, no Date.now(), no unseeded
+                     randomness. rAF is allowed only in the Play preview loop
+                     below, which merely calls seek(t).
+  Preview: open this file in a browser. Play/Replay drive seek(t) locally.
+-->
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/inter-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'Inter'; src: url('fonts/inter-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: block; }
+  @font-face { font-family: 'Anton'; src: url('fonts/anton-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'Spectral'; src: url('fonts/spectral-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+  @font-face { font-family: 'Noto Sans Ethiopic'; src: url('fonts/noto-sans-ethiopic-ethiopic-400-normal.woff2') format('woff2'); font-weight: 400; font-display: block; }
+
+  html, body { margin: 0; height: 100%; background: #1a1a1a; overflow: hidden; }
+  #stage {
+    position: absolute; inset: 0; margin: auto;
+    width: 1920px; height: 1080px;
+    transform-origin: center center;
+    background: #0C0F0E;
+  }
+  #controls {
+    position: fixed; left: 16px; bottom: 16px; z-index: 10;
+    display: flex; gap: 8px; align-items: center;
+    font: 14px/1 system-ui, sans-serif;
+  }
+  #controls button {
+    padding: 8px 16px; border: 1px solid #14B8A6; border-radius: 6px;
+    background: rgba(12, 15, 14, 0.85); color: #14B8A6; cursor: pointer;
+  }
+  #t { color: #6B7280; padding: 8px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
+<div id="controls">
+  <button id="play">Play</button>
+  <button id="replay">Replay</button>
+  <span id="t">0.00s</span>
+</div>
+
+<script>
+'use strict';
+
+window.DURATION = 10; // must match video.json durationSec
+
+// ---- palette + easings (MOTION.md) -----------------------------------------
+const INK = '#0C0F0E';
+const PAPER = '#FAFAFA';
+const TEAL = '#14B8A6';
+
+const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+function span(t, t0, t1) { return Math.min(1, Math.max(0, (t - t0) / (t1 - t0))); }
+/** Motion on twos: quantize to 1/15 s so each change holds 2 frames at 30fps. */
+function onTwos(t) { return Math.floor(t * 15) / 15; }
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+function clear() { ctx.fillStyle = INK; ctx.fillRect(0, 0, 1920, 1080); }
+
+/** Opacity ramp that saturates before the motion ramp ends (no long cross-fades). */
+function fade(p) { return Math.min(1, p * 1.8); }
+
+function text(str, { x, y, size, font = 'Inter', weight = 400, color = PAPER, align = 'center', alpha = 1 }) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.font = `${weight} ${size}px ${font}, sans-serif`;
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+
+/** Greedy word wrap — layout only; words stay whole (never letter-split). */
+function wrapLines(str, weight, size, maxWidth) {
+  ctx.save();
+  ctx.font = `${weight} ${size}px Inter, sans-serif`;
+  const words = str.split(' ');
+  const lines = [];
+  let line = words[0];
+  for (const w of words.slice(1)) {
+    const probe = `${line} ${w}`;
+    if (ctx.measureText(probe).width > maxWidth) { lines.push(line); line = w; }
+    else line = probe;
+  }
+  lines.push(line);
+  ctx.restore();
+  return lines;
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// ---- copy (verbatim from motion/brand.md) -----------------------------------
+const TITLE = 'Adaptive quizzing';
+const QUESTION = "difficulty adapts to the student's answers";
+const EXPLAIN = 'an explanation after every question';
+
+// ---- shared: question card (scenes 2 & 3) -----------------------------------
+const CARD = { x: 310, y: 250, w: 1300, h: 460, r: 24 }; // centered at (960, 480)
+const BARS = [
+  { h: 70, at: 0.6 },   // three ascending difficulty bars,
+  { h: 120, at: 1.05 }, // stepping up beat by beat
+  { h: 170, at: 1.5 },
+];
+const BAR_W = 110;
+const BAR_GAP = 50;
+const BAR_BASE = 650; // baseline inside the card
+
+/** Draw the question card. Progress values are pre-eased by the caller. */
+function drawCard(pCard, pCopy, bars) {
+  const grow = 0.96 + 0.04 * pCard;
+  ctx.save();
+  ctx.globalAlpha = fade(pCard);
+  ctx.translate(960, 480);
+  ctx.scale(grow, grow);
+  roundRect(-CARD.w / 2, -CARD.h / 2, CARD.w, CARD.h, CARD.r);
+  ctx.fillStyle = 'rgba(250,250,250,0.05)';
+  ctx.fill();
+  ctx.strokeStyle = TEAL;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.restore();
+
+  // question copy — the whole block reveals as one unit (whole-word animation)
+  const qAlpha = fade(pCopy);
+  const qy = (1 - pCopy) * 24;
+  const lines = wrapLines(QUESTION, 700, 56, 1140);
+  const firstY = lines.length === 1 ? 380 : 350;
+  lines.forEach((ln, i) => {
+    text(ln, { x: 960, y: firstY + i * 74 + qy, size: 56, weight: 700, alpha: qAlpha });
+  });
+
+  // three ascending difficulty bars (geometric morph, easeInOutCubic)
+  const totalW = BARS.length * BAR_W + (BARS.length - 1) * BAR_GAP;
+  const x0 = 960 - totalW / 2;
+  ctx.fillStyle = 'rgba(250,250,250,0.18)';
+  ctx.fillRect(x0 - 20, BAR_BASE, totalW + 40, 3);
+  BARS.forEach((b, i) => {
+    const h = b.h * bars[i];
+    if (h <= 0) return;
+    ctx.fillStyle = TEAL;
+    ctx.fillRect(x0 + i * (BAR_W + BAR_GAP), BAR_BASE - h, BAR_W, h);
+  });
+}
+
+// ---- Scene 1: 0.0–2.0s — title card assembles -------------------------------
+function scene1(lt) {
+  clear();
+  const words = TITLE.split(' ');
+  ctx.save();
+  ctx.font = '400 168px Anton, Impact, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const gap = 40;
+  const widths = words.map((w) => ctx.measureText(w.toUpperCase()).width);
+  const total = widths.reduce((a, b) => a + b, 0) + gap * (words.length - 1);
+  let x = 960 - total / 2;
+  words.forEach((w, i) => {
+    const p = easeOutExpo(span(lt, 0.15 + i * 0.35, 0.9 + i * 0.35));
+    ctx.save();
+    ctx.globalAlpha = fade(p);
+    ctx.fillStyle = PAPER;
+    ctx.fillText(w.toUpperCase(), x, 500 + (1 - p) * 64);
+    ctx.restore();
+    x += widths[i] + gap;
+  });
+  ctx.restore();
+  const sw = easeOutExpo(span(lt, 0.9, 1.6));
+  ctx.fillStyle = TEAL;
+  ctx.fillRect(540, 640, 840 * sw, 12); // teal underline sweeps L->R
+}
+
+// ---- Scene 2: 2.0–4.5s — question card, bars step up ------------------------
+function scene2(lt) {
+  clear();
+  const pCard = easeOutExpo(span(lt, 0.05, 0.7));
+  const pCopy = easeOutExpo(span(lt, 0.35, 1.0));
+  const bars = BARS.map((b) => easeInOutCubic(span(lt, b.at, b.at + 0.4)));
+  drawCard(pCard, pCopy, bars);
+}
+
+// ---- Scene 3: 4.5–6.5s — explanation panel reveals beneath the card ---------
+function scene3(lt) {
+  clear();
+  drawCard(1, 1, [1, 1, 1]);
+  const rp = easeOutExpo(span(lt, 0.15, 0.9)); // panel wipes downward
+  const tp = easeOutExpo(span(lt, 0.45, 1.15)); // copy reveals whole-block
+  const px = CARD.x;
+  const py = 740;
+  const pw = CARD.w;
+  const ph = 200;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(px, py, pw, ph * rp);
+  ctx.clip();
+  roundRect(px, py, pw, ph, CARD.r);
+  ctx.fillStyle = 'rgba(20,184,166,0.10)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(20,184,166,0.55)';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.restore();
+  text(EXPLAIN, {
+    x: 960, y: 840 + (1 - tp) * 16, size: 48, alpha: fade(tp),
+  });
+}
+
+// ---- Scene 4: 6.5–10.0s — end card assembles by 8.5s, holds ≥1.5s ----------
+function scene4(lt) {
+  clear();
+  const a1 = easeOutExpo(span(lt, 0.15, 0.9));
+  text('ETHIOSCI', {
+    x: 960, y: 430 + (1 - a1) * 50, size: 170, font: 'Anton', color: TEAL, alpha: fade(a1),
+  });
+  const rw = easeOutExpo(span(lt, 0.55, 1.15));
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(960 - 300 * rw, 545, 600 * rw, 6);
+  const a2 = easeOutExpo(span(lt, 0.85, 1.5));
+  text('Free for learners', {
+    x: 960, y: 630 + (1 - a2) * 20, size: 56, font: 'Spectral', alpha: fade(a2),
+  });
+  const a3 = easeOutExpo(span(lt, 1.25, 2.0)); // last entrance lands at t=8.5s
+  text('ethiosci.app', {
+    x: 960, y: 740 + (1 - a3) * 20, size: 46, font: 'JetBrains Mono', color: TEAL, alpha: fade(a3),
+  });
+}
+
+// ---- seek(t): pure function of time ----------------------------------------
+const scenes = [
+  { start: 0, end: 2, draw: scene1 },
+  { start: 2, end: 4.5, draw: scene2 },
+  { start: 4.5, end: 6.5, draw: scene3 },
+  { start: 6.5, end: 10, draw: scene4 },
+];
+
+window.seek = function seek(t) {
+  const time = Math.min(Math.max(onTwos(t), 0), window.DURATION);
+  const scene = scenes.find((s) => time >= s.start && time < s.end) ?? scenes[scenes.length - 1];
+  scene.draw(time - scene.start);
+};
+
+// ---- preview controls (never used during render) ----------------------------
+let rafId = null;
+let playStart = null;
+
+function stopPlay() {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+  rafId = null;
+  playStart = null;
+}
+
+function tick(now) {
+  if (playStart === null) playStart = now;
+  const t = (now - playStart) / 1000;
+  if (t >= window.DURATION) {
+    window.seek(window.DURATION);
+    document.getElementById('t').textContent = window.DURATION.toFixed(2) + 's';
+    stopPlay();
+    return;
+  }
+  window.seek(t);
+  document.getElementById('t').textContent = t.toFixed(2) + 's';
+  rafId = requestAnimationFrame(tick);
+}
+
+document.getElementById('play').addEventListener('click', () => {
+  if (rafId !== null) { stopPlay(); return; }
+  playStart = null;
+  rafId = requestAnimationFrame(tick);
+});
+
+document.getElementById('replay').addEventListener('click', () => {
+  stopPlay();
+  window.seek(0);
+  playStart = null;
+  rafId = requestAnimationFrame(tick);
+});
+
+// ---- responsive preview scaling (render uses a 1920x1080 viewport) ----------
+function fitStage() {
+  const stage = document.getElementById('stage');
+  const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+  stage.style.transform = `scale(${scale})`;
+}
+window.addEventListener('resize', fitStage);
+fitStage();
+
+window.seek(0);
+</script>
+</body>
+</html>

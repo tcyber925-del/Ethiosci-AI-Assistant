@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>tiny fixture</title>
+<style>html,body{margin:0;background:#111}canvas{display:block}</style></head>
+<body><canvas id="c" width="320" height="180"></canvas>
+<script>
+window.DURATION = 0.5;
+const ctx = document.getElementById('c').getContext('2d');
+window.seek = function seek(t) {
+  ctx.fillStyle = '#111';
+  ctx.fillRect(0, 0, 320, 180);
+  ctx.fillStyle = '#14B8A6';
+  ctx.fillRect(0, 0, Math.round((t / window.DURATION) * 320), 180);
+};
+window.seek(0);
+</script>
+</body>
+</html>
