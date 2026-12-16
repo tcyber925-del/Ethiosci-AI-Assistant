@@ -7,5 +7,5 @@ Video production for EthioSci lives in `motion/`. Full pipeline:
 - Build: edit `motion/videos/<name>/index.html` (pure `seek(t)` contract)
 - QA: `cd motion && npm test` + `node scripts/frame.mjs <name> --at <t>`
 - Render: `cd motion && node scripts/render.mjs <name>` -> `out/<name>.mp4`
-- Skills: `agent/skills/` (motion-graphics pack: launch-video, vox-explainer,
+- Skills: `.agents/skills/` (motion-graphics pack: launch-video, vox-explainer,
   motion-effects, reel-export, ...)

@@ -4,7 +4,7 @@
 
 **Goal:** Build an in-repo pipeline where an agent authors deterministic `seek(t)` animation code, previews it, and renders brand-accurate MP4 videos, validated by a first 15-second EthioSci showreel.
 
-**Architecture:** Approach A — self-contained HTML/Canvas videos driven by a pure `window.seek(t)` function, rendered by headless Chrome (via Playwright: system Google Chrome first, bundled Chromium fallback) capturing PNG frames piped into FFmpeg. Shared config/browser helpers in `motion/scripts/lib/`, brand docs as the single source of facts, motion-graphics skills vendored into `agent/skills/`.
+**Architecture:** Approach A — self-contained HTML/Canvas videos driven by a pure `window.seek(t)` function, rendered by headless Chrome (via Playwright: system Google Chrome first, bundled Chromium fallback) capturing PNG frames piped into FFmpeg. Shared config/browser helpers in `motion/scripts/lib/`, brand docs as the single source of facts, motion-graphics skills vendored into `.agents/skills/`.
 
 **Tech Stack:** Node 24 (built-in `node --test`), Playwright 1.61 (browsers already cached), FFmpeg 6.1 (system), Google Chrome (system), `@fontsource/*` for offline fonts, `npx skills` for skill vendoring.
 
@@ -1718,7 +1718,7 @@ Read `brand.md` (facts) and `MOTION.md` (style) before writing any frame.
 Node 24+, FFmpeg, Chrome or Chromium, and the motion skills:
 
 ```bash
-npx skills add charlie947/motion-graphics-skills   # refresh source; vendored copy lives in agent/skills/
+npx skills add charlie947/motion-graphics-skills   # refresh source; vendored copy lives in .agents/skills/
 cd motion && npm install && npm run fonts          # once per clone
 ```
 
@@ -1786,7 +1786,7 @@ Verify: `ffprobe -v error -show_entries format=duration -of csv=p=0 out/<name>.m
   (`index.html`, `video.json`, `brief.md`) are committed.
 - Never render from a CDN-dependent page: fonts come from `npm run fonts`.
 - A duration mismatch between `video.json` and `window.DURATION` aborts render.
-- Skills live in `agent/skills/`: `motion-brief-writer`, `launch-video`,
+- Skills live in `.agents/skills/`: `motion-brief-writer`, `launch-video`,
   `vox-explainer`, `motion-effects`, `animated-chart`, `reel-export`,
   `brand-intake`.
 
@@ -1817,7 +1817,7 @@ Video production for EthioSci lives in `motion/`. Full pipeline:
 - Build: edit `motion/videos/<name>/index.html` (pure `seek(t)` contract)
 - QA: `cd motion && npm test` + `node scripts/frame.mjs <name> --at <t>`
 - Render: `cd motion && node scripts/render.mjs <name>` -> `out/<name>.mp4`
-- Skills: `agent/skills/` (motion-graphics pack: launch-video, vox-explainer,
+- Skills: `.agents/skills/` (motion-graphics pack: launch-video, vox-explainer,
   motion-effects, reel-export, ...)
 ````
 
@@ -1846,11 +1846,11 @@ git commit -m "docs(motion): workflow doc and agent discoverability hooks"
 ### Task 9: Vendor the motion-graphics skills
 
 **Files:**
-- Modify: `agent/skills/` (13 new skill folders), `skills-lock.json`
+- Modify: `.agents/skills/` (13 new skill folders), `skills-lock.json`
 - Test: `motion/tests/skills.test.mjs`
 
 **Interfaces:**
-- Consumes: `npx skills` CLI (project scope — CLI writes `.agents/skills/` + `skills-lock.json`; vendored copies land in `agent/skills/` per spec §109, via the brief's copy fallback if the CLI target differs).
+- Consumes: `npx skills` CLI (project scope — CLI writes `.agents/skills/` + `skills-lock.json`; vendored copies land in `.agents/skills/` per spec §109, via the brief's copy fallback if the CLI target differs).
 - Produces: motion skills available to every future session.
 
 - [ ] **Step 1: Write the failing test**
@@ -1867,9 +1867,9 @@ import { fileURLToPath } from 'node:url';
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SKILLS = ['brand-intake', 'motion-brief-writer', 'launch-video', 'vox-explainer', 'motion-effects', 'reel-export'];
 
-test('motion graphics skills are vendored into agent/skills/', () => {
+test('motion graphics skills are vendored into .agents/skills/', () => {
   for (const skill of SKILLS) {
-    const path = join(REPO, 'agent', 'skills', skill, 'SKILL.md');
+    const path = join(REPO, '.agents', 'skills', skill, 'SKILL.md');
     assert.ok(existsSync(path), `missing ${path} — run: npx skills add charlie947/motion-graphics-skills`);
   }
 });
@@ -1887,20 +1887,20 @@ test('skills-lock.json tracks the motion-graphics package', () => {
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `cd motion && npm test`
-Expected: FAIL — `missing .../agent/skills/brand-intake/SKILL.md`.
+Expected: FAIL — `missing .../.agents/skills/brand-intake/SKILL.md`.
 
 - [ ] **Step 3: Install the skill pack (project scope)**
 
 Run: `npx skills add charlie947/motion-graphics-skills -y`
-Expected: installs into `agent/skills/`, updates `skills-lock.json`.
+Expected: installs into `.agents/skills/`, updates `skills-lock.json`.
 
-If the CLI installs globally instead (skills not under `agent/skills/`), locate
+If the CLI installs globally instead (skills not under `.agents/skills/`), locate
 them (`npx skills ls`, `~/.claude/skills`, `~/.opencode/skills`), copy the 13
-folders into `agent/skills/`, and confirm each keeps its LICENSE/attribution.
+folders into `.agents/skills/`, and confirm each keeps its LICENSE/attribution.
 
 - [ ] **Step 4: Verify install contents**
 
-Run: `ls agent/skills/ | grep -E "brand-intake|launch-video|vox-explainer|reel-export|motion-effects|motion-brief-writer"`
+Run: `ls .agents/skills/ | grep -E "brand-intake|launch-video|vox-explainer|reel-export|motion-effects|motion-brief-writer"`
 Expected: all six names present, each with `SKILL.md`.
 
 - [ ] **Step 5: Run tests to verify they pass**
@@ -1911,7 +1911,7 @@ Expected: PASS.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add agent/skills/ skills-lock.json motion/tests/skills.test.mjs
+git add .agents/skills/ skills-lock.json motion/tests/skills.test.mjs
 git commit -m "feat(motion): vendor motion-graphics skill pack"
 ```
 

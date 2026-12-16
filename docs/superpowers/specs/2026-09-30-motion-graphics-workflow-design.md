@@ -25,7 +25,7 @@ EthioSci.
 ## 2. Chosen approach
 
 **Approach A — HTML/Canvas `seek(t)` + headless Chrome + FFmpeg**, using the
-`charlie947/motion-graphics-skills` pack vendored into `agent/skills/`.
+`charlie947/motion-graphics-skills` pack vendored into `.agents/skills/`.
 
 Rationale (vs. alternatives considered):
 
@@ -106,7 +106,7 @@ from the sources above; the skill remains installed for future re-runs/updates.
 
 ## 5. Skill layer
 
-- Install `charlie947/motion-graphics-skills` into `agent/skills/` (project-local, where
+- Install `charlie947/motion-graphics-skills` into `.agents/skills/` (project-local, where
   other vendored skills live) via `npx skills add charlie947/motion-graphics-skills`,
   keeping MIT attribution.
 - Primary skills used: `motion-brief-writer`, `launch-video`, `vox-explainer`,
@@ -115,7 +115,7 @@ from the sources above; the skill remains installed for future re-runs/updates.
   plus one row in the AGENTS.md Module Index pointing at `motion/WORKFLOW.md`. This is
   the hook that makes the workflow discoverable in future sessions.
 - If `npx skills add` targets a global location instead of the repo, fall back to
-  vendoring the `skills/` folder manually into `agent/skills/` (preserve LICENSE).
+  vendoring the `skills/` folder manually into `.agents/skills/` (preserve LICENSE).
 
 ## 6. Render pipeline
 
@@ -170,7 +170,7 @@ This production proves brief → preview → QA → render end-to-end and seeds
 | Change | Purpose |
 |---|---|
 | `motion/` directory tree (§3) | The capability itself |
-| `agent/skills/` += motion-graphics skills | Agent knowledge for each production stage |
+| `.agents/skills/` += motion-graphics skills | Agent knowledge for each production stage |
 | `.opencode/rules/motion.md` + AGENTS.md Module Index row | Session discoverability |
 | `.gitignore` += `motion/videos/*/out/` | Keep rendered binaries out of git |
 

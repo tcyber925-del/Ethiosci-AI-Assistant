@@ -10,7 +10,7 @@ Read `brand.md` (facts) and `MOTION.md` (style) before writing any frame.
 Node 24+, FFmpeg, Chrome or Chromium, and the motion skills:
 
 ```bash
-npx skills add charlie947/motion-graphics-skills   # refresh source; vendored copy lives in agent/skills/
+npx skills add charlie947/motion-graphics-skills   # refresh source; vendored copy lives in .agents/skills/
 cd motion && npm install && npm run fonts          # once per clone
 ```
 
@@ -109,7 +109,7 @@ Verify: `ffprobe -v error -show_entries format=duration -of csv=p=0 videos/<name
 - A duration mismatch between `video.json` and `window.DURATION` aborts render.
 - Uppercase display type (e.g. `ETHIOSCI`) is typography; words and numbers
   still appear verbatim from `brand.md`.
-- Skills live in `agent/skills/`: `motion-brief-writer`, `launch-video`,
+- Skills live in `.agents/skills/`: `motion-brief-writer`, `launch-video`,
   `vox-explainer`, `motion-effects`, `animated-chart`, `reel-export`,
   `brand-intake`.
 

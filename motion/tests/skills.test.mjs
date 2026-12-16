@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SKILLS = ['brand-intake', 'motion-brief-writer', 'launch-video', 'vox-explainer', 'motion-effects', 'reel-export'];
 
-test('motion graphics skills are vendored into agent/skills/', () => {
+test('motion graphics skills are vendored into .agents/skills/', () => {
   for (const skill of SKILLS) {
-    const path = join(REPO, 'agent', 'skills', skill, 'SKILL.md');
+    const path = join(REPO, '.agents', 'skills', skill, 'SKILL.md');
     assert.ok(existsSync(path), `missing ${path} — run: npx skills add charlie947/motion-graphics-skills`);
   }
 });
