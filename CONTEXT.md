@@ -1,108 +1,8 @@
 # Glossary
 
-## Execution Roadmap
-Canonical implementation sequence at `01-Planning/ROADMAP.md`. 10 waves from Foundation Stabilization (Wave 0) through Multi-Agent System (Wave 10). Teacher Copilot MVP before infrastructure. Postgres-first. Event Bus deferred. Agents last.
-
-## KML Strangler Fig (Architectural Decision)
-The Knowledge Management Layer (KMAS/KLDMS) is built alongside the existing RAG system without modifying it. New features (Program D workspaces, Program E educational intelligence, Program F classroom) route through the KML gateway and get workspace scoping, layer routing, and provenance tracking. Existing graph nodes (`RetrievalNode`, `SearchFanoutNode`, `TutorNode`) keep their direct path through `VectorStoreAdapter` unchanged. Migration to the gateway happens incrementally per-feature when a feature needs workspace awareness or provenance.
-
-## Knowledge Layers (logical)
-The 7 layers defined in KMAS (Platform, Curriculum, Organization, Workspace, Personal, Memory, External) are a logical concept — a `layer` metadata field on Knowledge Objects and chunks, plus a route table mapping each layer to its storage backend. Not separate physical infrastructure per layer. The Retrieval Gateway uses this field to scope queries to the correct backends.
-
-## Knowledge Router (facade)
-The Knowledge Router (KMAS §4.3) is a thin facade for new KML consumers — it wraps the existing Orchestrator + PlanExecutor with workspace context and layer scoping. It does NOT replace `_route_after_orchestrator` or `PlanExecutor`. Existing graph nodes continue routing through the existing OrchestratorNode directly. The Router exists so new features (Program D/E/F) get workspace-aware, layer-scoped routing without touching the legacy pipeline internals.
-
-## Planner vs Gateway responsibility
-The Planner decides *what* to retrieve and *why* (subtasks, objectives, source types). The KML Retrieval Gateway decides *how* to retrieve it (depth, strategy, thresholds). The Planner can override defaults via the Retrieval Plan but isn't required to. KPPS/KROS/KASCS all inherit this boundary: Planner does educational reasoning, Gateway does retrieval mechanics.
-
-## Legacy corpus vs KML migration
-KMAS Step 1 (register existing corpus) and Step 5 (route through Retrieval Gateway) apply only to the new knowledge pipeline (Program B). The legacy Biology corpus stays in ChromaDB, accessed directly by existing graph nodes. When a future feature needs workspace-aware retrieval of the Biology corpus, that specific query path goes through the Gateway — which talks to the same ChromaDB with layer context added. No backfill unless/until the legacy corpus itself needs workspace integration.
-
-## Knowledge Object (storage model)
-Knowledge Object is a metadata record in PostgreSQL (identity, lifecycle state, ownership, provenance). Chunks remain in ChromaDB tagged by `knowledge_object_id`. The existing `VectorStoreAdapter.search()` path is unchanged — it queries ChromaDB as before. The KML Retrieval Gateway enriches search results by joining the chunk's `knowledge_object_id` with PostgreSQL metadata. New pipeline (Program B) creates KO records; legacy corpus has none.
-
-## Knowledge Lifecycle states (user-visible)
-Collapsed to 6 user-visible states: Uploaded → Processing → Published → Active → Archived → Deleted. Intermediate pipeline states (Validated, Registered, Enriched, Indexed) are internal progress, emitted as granular events for observability but not surfaced to the KO record. Users see "Processing" with a progress bar, not individual stage hops.
-
-## Knowledge Relationships (split strategy)
-Two categories: structured adjacency tables for high-frequency query-heavy types (prerequisites, alignment, derivation) using the ADR-0007 pattern, and a single generic `knowledge_relationships` table (source_id, target_id, relationship_type ENUM, metadata JSONB) for low-frequency types (contradicts, duplicates, belongs_to). Structured tables: `knowledge_prerequisites` (prerequisite_of, depends_on), `knowledge_alignment` (aligned_with, extends), `knowledge_derivation` (summarizes, explains, references, supersedes).
-
-## Permissions (workspace-level only)
-Permissions are enforced at workspace level (KWCAS membership model), not object level. Object-level ownership and viewer access inherit from the workspace the KO belongs to. The KLDMS object-level role table is a computed projection of workspace membership, not a separate table. AI Agent inherits the requesting user's permissions.
-
-## KPPS Processing Queue (Redis Streams)
-The processing queue uses Redis Streams (`knowledge:processing` consumer group) matching existing Redis infra. Workers for extraction, enrichment, chunking, embedding, indexing consume from this stream. Domain events (KnowledgePublished, KnowledgeArchived) continue using the existing `EventLogger` subscriber pattern for in-process consumers. No Kafka/RabbitMQ per ADR-0006.
-
-## KPPS Content Extraction & Chunking
-Stage 4 wraps existing `src/ingestion/` processors (docling, OCR, diagram) as Redis Stream consumers with no internal changes. Stage 5+7 replaces the existing token-based chunker with a new structure-aware chunker for the KML pipeline only (chapters → sections → topics → paragraphs → token limit). The existing token-based chunker stays for the legacy pipeline.
-
-## KPPS Educational Enrichment (async)
-Stage 6 runs asynchronously after publication. Pipeline publishes with minimal deterministic metadata (subject, grade, language) and a `status: enrichment_pending` flag. A separate enrichment worker extracts AI metadata (Bloom's, objectives, concepts, prerequisites) and updates the KO record. Program E workflows check enrichment status before generating artifacts. Stage 11 (Background Intelligence) triggers Program E subscribers on `KnowledgePublished` — it's a coordination pattern, not a separate generator implementation.
-
-## KPPS Validation
-Three lightweight checks: format rejection (unsupported types), size rejection (configurable limit), and checksum duplicate warning (SHA-256 against KOs in target workspace — creates a new version rather than silently duplicating). All non-blocking for pipeline entry.
-
-## KPPS Relationship Extraction (async)
-Stage 8 runs as part of the async enrichment workflow (not blocking publication). Outputs go into the `knowledge_relationships` generic table (KLDMS split strategy). Only free-form KO-to-KO relationships (`explains`, `summarizes`, `references`, `contradicts`, `supersedes`, `aligned_with`). The existing `TopicPrerequisite` model stays untouched — it governs curriculum-level prerequisites that are pre-defined, not AI-extracted.
-
-## Evidence Package (KML path only)
-Evidence Package is a new Pydantic model for the KML path only. Existing agentic path (`EvidenceGraphNode → SufficientContextNode → SynthesisNode → TutorNode`) keeps its current `evidence_items` dicts unchanged. Knowledge Router facade translates between the two when invoked by new consumers.
-
-## Conflict Resolution (deferred)
-Deferred to Phase 2. Phase 1 uses implicit trust via existing confidence scoring (`src/core/evidence/scoring.py` source quality weights: curriculum=0.95, memory=0.75, etc.) without explicit conflict detection. Reasoning agents receive evidence sorted by confidence — higher-confidence sources are presented first, both remain available for citation. Explicit conflict detection (flagging contradictory sources) comes when usage patterns justify it.
-
-## Retrieval Hierarchy (layer priority on SearchFanout)
-Layer priority is a pre-filter parameter on SearchFanout. KML Gateway passes `layer_priority` — SearchFanout queries layers in priority order and stops when `SufficientContextNode` threshold is met. Legacy path continues querying all layers in parallel (current behavior). Additive parameter change with default "all parallel" for backward compatibility.
-
-## Workspace wraps ClassGroup
-New `workspaces` table with nullable `class_group_id` FK to existing `ClassGroup`. When a teacher workspace is seeded from a ClassGroup, membership and context metadata are copied from the group. ClassGroup stays unchanged for legacy pipeline. New features use `workspaces` directly.
-
-## Workspace Membership
-Single `workspace_members` table (user_id, workspace_id, role ENUM). Seeded from ClassGroup: teacher_id → Owner+Teacher roles, enrolled students → Student role. After seeding, KWCAS membership logic applies (invitations, role changes). Existing `classroom_enrollments` stays as authoritative enrollment record for legacy pipeline.
-
-## Multi-tenancy (org_id on workspace, deferred isolation)
-Add `organization_id` (nullable) to `workspaces` table for Phase 1. ChromaDB stays shared; PostgreSQL isolation is natural via FK relationships (workspace → members → KO). Physical isolation (separate ChromaDB collections per org) deferred until volume proves it necessary. No `organization_id` on KO records — workspace membership is the isolation boundary.
-
-## KASCS Services (logical packages, not microservices)
-KASCS services are logical Python packages within the existing FastAPI monolith. Each has a public `__init__.py` exporting the service class, private internal modules, and no direct access to other services' tables (convention-enforced, not deployment-isolated). Existing `src/` modules superseded by a KASCS service get a thin wrapper package that delegates to existing code until migration is complete. These logical boundaries map 1:1 to future microservices if needed.
-
-## Workspace Context Header (X-Workspace-Id)
-Workspace context is a separate HTTP header, not embedded in the JWT. The API Gateway/BFF validates workspace membership and injects resolved workspace context into downstream services. Workspace switching is lightweight (no re-auth).
-
-## Program A build order (Strangler Fig)
-A1 (Knowledge Registry) built first — foundation for everything. A2 (Workspace Service) and A3 (Storage MVP) and A4 (scoped Event Infrastructure) built in parallel after A1. A3 MVP: file/blob storage for raw uploads only. A4 scoped: Redis Streams consumer group for pipeline, EventLogger for domain events — no DLQ, no external broker. A5 (Observability MVP): structured logging + pipeline stage metrics only; distributed tracing and dashboards deferred.
-
-## Storage Platform (local FS + adapter interface)
-MVP uses local filesystem (`./data/storage/{workspace_id}/{ko_id}/{filename}`) with a `StorageAdapter` interface (`store/retrieve`). S3/MinIO support added via the same interface when multi-server deployment warrants it.
-
-## Upload Service endpoint
-New `src/api/knowledge.py` router at `/api/v1/knowledge/upload`. POST multipart with file, workspace_id, collection_id (optional). Delegates to KML services: KnowledgeRegistry.register(), StorageAdapter.store(), emits KnowledgeUploaded to Redis Stream. Returns `{knowledge_object_id, status: "processing"}`. No existing router files modified.
-
-## Knowledge Publication (gates on mandatory chain only)
-Publication waits for mandatory chain: Validation → Parsing/OCR → Chunking → Embedding → Indexing. KO transitions to Published with `enrichment_status: pending`. Async enrichment (educational metadata, relationships) updates `enrichment_status: complete` later, emitting `KnowledgeEnriched`. Subscribers that need full metadata check `enrichment_status` before generating artifacts.
-
-## Citation Engine (additive CitationFormatter)
-New `CitationFormatter` service that transforms Evidence Package records into structured citations (source title, workspace, confidence badge, chunk excerpt). Consumed by: KML Gateway (new consumer responses), TutorNode via adapter (when workspace context available), frontend Program D (citation display). No existing `format_context()` code modified.
-
-## Workspace pages (/workspace/*, V2 design)
-New top-level routes under `/workspace/` using DashboardV2 design tokens directly (not `/v2/` prefix). Sidebar gets new "Workspace" section: Dashboard (D1), Upload (D2), Browse (D3), Search (D5), Processing (D6). Collections (D4) and Version History (D7) are sub-pages of Browse. Metadata Editor (D8) is a panel/overlay on KO detail.
-
-## Processing progress (polling)
-Frontend polls `GET /knowledge/{id}` every 3s for KOs in non-terminal state. Endpoint returns `lifecycle_state`, `enrichment_status`, `progress: {current_stage, total_stages, completed_stages}`. Polling stops once Published/Archived/Deleted. Processing dashboard (D6) fetches recent KO list with same status fields. SSE deferred — polling sufficient for MVP.
-
-## Program E epics (existing stay legacy, KML additive)
-Existing features (E4 QuizGen, E7 LessonPlanner, E8/E9 KnowledgeGraph) stay on legacy path with no changes. KML-enhanced versions are additive — new endpoints/parameters for workspace-aware consumers. E1 (Metadata Intelligence) is met by KPPS Stage 6 async enrichment. E2, E3, E5, E6 are net-new agents consuming KML Evidence Packages.
-
-## Program F existing epics stay on ClassGroup
-Existing F1 (Classroom Management) stays on `ClassGroup` for all current functionality. The workspace layer (wrapping ClassGroup) provides the same data for new workspace-dashboard consumers (Program D). No F1 rewrite. Net-new epics (F2 Assignments, F5 Classroom AI, F10 Calendar) use workspace model from day one.
-
-## Program G (Strangler Fig rollout)
-No cutover migration. Each KML feature goes live independently alongside existing system. G2 one-time script seeds workspace_members from existing ClassGroups. G1 per-epic feature flags (`kml_upload`, `kml_workspace_dashboard`). G3 (Knowledge Migration Pipeline), G4 (Compatibility Layer), G7–G10 removed — Strangler Fig achieves zero-downtime, no-data-loss, safe-rollback by design.
-
-## Knowledge Registry interface (synthesized)
-8 methods: `register`, `get`, `list`, `update_lifecycle`, `update_metadata`, `soft_delete`, `create_version`, `list_versions`. Typed lifecycle transitions. Events emitted as side-effect to EventLogger after commit (not event-sourced storage). Simple PG CRUD under the hood with auto-versioning on content changes. Metadata stored as JSONB dict.
-
-# Glossary
+> Domain vocabulary. Current platform architecture: `docs/architecture.md`.
+> Decisions: `docs/adr/README.md`. Completed implementation references:
+> `docs/implementation-reference.md`.
 
 ## Persistent Learning State
 The database-level records of student mastery, misconceptions, weak areas, and ability estimates that survive across sessions. Already implemented via `StudentMastery`, `MisconceptionPattern`, `TopicMasteryHistory`, `StudentAbility`, `SpacedRepetitionSchedule`, and `StudentProfile` models.
@@ -123,7 +23,7 @@ New database table for compressed, educationally-significant summaries of comple
 Tables that already exist and should be extended rather than replaced: `student_profiles`, `student_mastery`, `misconception_patterns`, `student_abilities`, `spaced_repetition_schedule`, `topic_mastery_history`, `recovery_plans`, `recovery_tasks`, `recovery_notifications`, `user_gamification`, `xp_events`.
 
 ## Canonical Tutor Pipeline
-The LangGraph pipeline (OrchestratorNode → RetrievalNode → TutorNode → SafetyNode) is the canonical tutoring path. The direct `TutorAgent` (`src/agents/tutor.py`) should be considered legacy or a thin wrapper. All memory integration targets the LangGraph pipeline.
+The unified LangGraph pipeline in `src/graph/orchestrator.py` (`build_unified_graph`) is the canonical tutoring path: OrchestratorNode routes to RetrievalNode, SkipRetrievalNode, or the planning path (PlannerNode → PlanExecutor → EvidenceGraphNode → SufficientContextNode → SynthesisNode), then TutorNode → HallucinationNode → ClaimVerifierNode → SafetyNode. The direct `TutorAgent` should be considered legacy or a thin wrapper. All memory integration targets the LangGraph pipeline.
 
 ## Educational Knowledge Graph Strategy (PRD-003)
 Named adjacency tables in PostgreSQL with recursive CTEs instead of a generic Graph Abstraction Layer. Each relationship type gets its own table (`topic_prerequisites`, `student_misconceptions`, `intervention_outcomes`, `topic_misconceptions`). Prerequisite chain traversal uses `WITH RECURSIVE` CTEs. The graph builder/reasoning/query interfaces operate over named tables — no generic node/edge store. See ADR-0007.
@@ -155,7 +55,7 @@ Not implemented. PRD-001's Phase 2 (daily → weekly → monthly → quarterly c
 Removed. The `MemoryService` ABC at `src/core/memory/service.py` was a Wave-0 stub with 0 concrete implementations and 0 consumers. The real services (`RetrievalOrchestrator`, `SessionManager`, `EventLogger`, `SemanticFactManager`) don't inherit from it. The dead `src/core/learning_intelligence/schemas/` directory was also removed (empty schemas with no consumers).
 
 ## Vector Memory Store
-Uses ChromaDB via `MemoryVectorStore` instead of pgvector as EMAS v1 specifies. The `VectorStoreAdapter` interface makes this swappable. Migration is deferred until ChromaDB proves insufficient.
+Memory vector storage uses `MemoryVectorStore`, which targets ChromaDB when the optional `chromadb` dependency is installed. The current free-tier image does not install it, so memory vector search is unavailable and BM25/entity matching covers recall. The curriculum store is pgvector; the adapter keeps the memory store swappable.
 
 ## Pattern Retrieval Mode
 PRD-001 specifies 5 retrieval modes. Direct, Semantic, and Timeline are implemented. Pattern (anomaly detection over memory events) and full Historical ("why is this student struggling" reasoning) are missing.
@@ -203,7 +103,7 @@ Dedicated package at `src/core/misconception_intelligence/` with two components:
 **Registration fix:** The misconceptions, intervention, and teacher_copilot routers were all imported but never registered in `main.py` — their endpoints were unreachable. All are now registered.
 
 ## Teacher Copilot Dashboard
-Chat UI at `dashboard/src/app/copilot/page.tsx` with example prompts, intent badges, evidence source citations, and streaming-style response display. Uses the `POST /copilot/query` endpoint with a 60s timeout. Follows DashboardV2 design language.
+Chat UI at `dashboard/src/app/(dashboard)/copilot/page.tsx` with example prompts, intent badges, evidence source citations, and streaming-style response display. Uses the `POST /copilot/query` endpoint with a 60s timeout. Follows DashboardV2 design language.
 
 ## Memory Conflict Resolution
 Confidence-based natural resolution. No dedicated conflict resolver. The retrieval ranking prefers recent, high-confidence memories. Corrected misconceptions naturally rank higher via recency + confidence. Old entries fade via recency decay. Sufficient for MVP.
@@ -222,19 +122,19 @@ Memory is injected into the LangGraph TutorNode as a structured **system prompt 
 
 ## Implementation Passes (Memory Feature)
 1. **Pass 1 — Session + Socratic Memory** — new `SessionState` and `SocraticState` tables, conversation tracking, multi-turn state machine
-2. **Pass 2 — Educational Summarization** — session summarizer, summary persistence, ChromaDB collection for summaries
+2. **Pass 2 — Educational Summarization** — session summarizer, summary persistence, memory vector collection for summaries (ChromaDB when installed; otherwise lexical fallback)
 3. **Pass 3 — Semantic Retrieval + Ranking** — vector search over summaries, recency weighting, relevance ranking, token budgeting
 4. **Pass 4 — Memory Injection into TutorNode** — prompt assembly with active misconceptions, mastery context, recent summaries, Socratic state; modify LangGraph pipeline to add memory context
 5. **Pass 5 — Memory Evaluation + Optimization** — latency, token efficiency, quality metrics, safeguards
 
 ## Vector Storage for Educational Memory
-Reuses the existing ChromaDB via `VectorStoreAdapter` with a separate collection for educational summaries/semantic memories. No new vector infrastructure for MVP. pgvector integration is deferred — the adapter interface makes this swappable.
+Memory summaries use the optional `MemoryVectorStore` with a separate collection; the primary curriculum store is pgvector. No new vector infrastructure is introduced for MVP, and the adapter keeps the memory store swappable.
 
-## Memory Consolidation Pipeline
-Time-triggered background pipeline (cron/APScheduler) that runs daily, groups memory events by user+period, and generates consolidated summaries at daily → weekly → monthly → quarterly levels. Distinct from the session-level `Summarizer` — consolidation operates on aggregated events, not individual tutoring sessions. Implemented as `src/core/memory/consolidation/` with `scripts/run_consolidation.py`. Event-triggered and on-demand consolidation are future extensions.
+## Memory Consolidation Pipeline (not implemented)
+No cross-session consolidation pipeline exists: there is no `src/core/memory/consolidation/` package and no `scripts/run_consolidation.py`. The session-level `Summarizer` at `src/core/memory/summarizer.py` handles per-session summaries. Daily → weekly → monthly → quarterly consolidation remains a proposed extension.
 
 ## Memory Lifecycle Engine (MVP)
-Not implemented as a dedicated subsystem for MVP. Replaced by simpler strategies: recency-weighted retrieval ranking, periodic summary compression (via consolidation pipeline), spaced-repetition-based confidence decay, and a retention policy (keep N most recent session summaries per user). Full lifecycle engine deferred until data volume warrants it.
+Not implemented as a dedicated subsystem for MVP. Replaced by simpler strategies: recency-weighted retrieval ranking, session-level summary compression (via `Summarizer`), spaced-repetition-based confidence decay, and a retention policy (keep N most recent session summaries per user). Full lifecycle engine deferred until data volume warrants it.
 
 ## Learning Intelligence Layer (LIL)
 Centralized orchestration layer at `src/core/learning_intelligence/` that transforms educational data into educational decisions. Consumes existing systems (StudentMastery, StudentAbility, etc.) without replacing them. Follows the existing `src/core/memory/` module convention.
@@ -279,7 +179,7 @@ The API layer (endpoint handler) performs an explicit lightweight user existence
 The domain model for the Recommendation Engine. Contains action_type, topic, priority_score (0.0-1.0), reason, explanation, generated_at, and metadata. Defined in `src/core/learning_intelligence/recommendation/models/recommendation.py`.
 
 ## Recommendation Engine Degradation
-The engine does not explicitly check the snapshot's `degraded` flag. It reads whatever fields are populated — if a source field is empty (e.g., `mastery_by_topic == {}`), no recommendations are generated from that source. If all sources are empty, the engine returns an empty list. The snapshot's partial degradation design (ADR 0001) naturally propagates through.
+The engine does not explicitly check the snapshot's `degraded` flag. It reads whatever fields are populated — if a source field is empty (e.g., `mastery_by_topic == {}`), no recommendations are generated from that source. If all sources are empty, the engine returns an empty list. The snapshot's partial degradation design (ADR-0014) naturally propagates through.
 
 ## Recommendation Rule Files
 Each recommendation source has its own rule file under `src/core/learning_intelligence/recommendation/rules/`: `mastery_rules.py`, `recovery_rules.py`, `review_rules.py`, `misconception_rules.py`, `engagement_rules.py`. Misconception rules are separate from mastery rules — they treat each `MisconceptionSummary` as its own recommendation, not a derived property of a mastery record.
@@ -449,4 +349,4 @@ Three-track differentiation generated by `DIFFERENTIATION_PROMPT` in `LessonPlan
 Topic-matched diagram suggestions generated by `DIAGRAM_SUGGESTION_PROMPT` in `LessonPlannerAgent`. Triggered by `generate_diagram_suggestions: true`. Returns `DiagramSuggestion` objects with title, description, and diagram_type (flowchart/labeling/concept_map/comparison/process/anatomy). Descriptive only — no diagram files are created. Future integration with the existing diagram labeling module. See ADR-0012.
 
 ## Assessment Studio
-Dashboard page at `dashboard/src/app/assessment-studio/`. Aggregates all assessment types (diagnostic, quiz, adaptive quiz, exit ticket, teacher copilot assessment) with creation UI, status indicators, and reference table. Sidebar link under "Assessments" icon for admin/teacher roles.
+Dashboard page at `dashboard/src/app/(dashboard)/assessment-studio/page.tsx`. Aggregates all assessment types (diagnostic, quiz, adaptive quiz, exit ticket, teacher copilot assessment) with creation UI, status indicators, and reference table. Sidebar link under "Assessments" icon for admin/teacher roles.

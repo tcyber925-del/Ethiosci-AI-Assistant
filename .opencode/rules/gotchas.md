@@ -8,7 +8,7 @@ Read when: debugging, getting unexpected behavior, or working in an unfamiliar m
 
 3. **Telegram rejects HTTP URLs** — use `callback_data` not `url` for inline buttons.
 
-4. **Telegram 4096-char limit** — use `_reply_long()` (at `bot.py:313`) to split responses.
+4. **Telegram 4096-char limit** — use `_reply_long()` in `src/telegram/bot.py` to split responses.
 
 5. **Only one bot instance** — `pkill -f telegram.bot` then `deleteWebhook?drop_pending_updates=true` + `getUpdates?offset=999999999`.
 
@@ -42,7 +42,7 @@ Read when: debugging, getting unexpected behavior, or working in an unfamiliar m
 
 20. **Adaptive quiz requires user_id for topic ability lookup** — `select_adaptive_questions()` falls back to random selection when `user_id` is not provided; adaptive mode only works when both `adaptive=true` and `user_id` are set.
 
-21. **`requires_planning` gates Agentic RAG** — OrchestratorNode derives `requires_planning` from `subtasks` count, NOT from intent. Use `build_unified_graph()` for production.
+21. **`requires_planning` gates Agentic RAG** — `OrchestratorNode` sets it from the heuristic complexity score plus memory, multi-hop, and cross-session signals, after hard intent exclusions (`src/graph/nodes/orchestrator.py`). Use `build_unified_graph()` for production.
 
 22. **PlannerAgent requires `objective` field** — `Plan` model uses `objective` (not `query`); `ComplexityLevel` uses LOW/MEDIUM/HIGH enum values.
 

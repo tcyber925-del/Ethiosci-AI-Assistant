@@ -1,7 +1,5 @@
 # EthioSci — Agent Instructions
 
-Obsidian PARA vault. Codebase at `1-Projects/p000-Active/EthioBio AI Assistant/`. `.env`, `.venv`, and all source files live there — NOT at root.
-
 ## Naming & Brand
 
 The product is **EthioSci** — a multi-subject
@@ -99,6 +97,7 @@ Read the relevant file before working in that area:
 
 | File | Read when |
 |------|-----------|
+| `docs/architecture.md` | Current platform and Knowledge Management Layer architecture |
 | `.opencode/rules/architecture.md` | Pipeline, graph nodes, evidence/planning, key abstractions |
 | `.opencode/rules/modules.md` | Gamification, export, notifications, recovery, Ralph PRD |
 | `.opencode/rules/adaptive-intel.md` | Adaptive quiz, question attempts, student ability, recommendations |
@@ -111,9 +110,9 @@ Read the relevant file before working in that area:
 ## Cross-Cutting Gotchas
 
 1. **`topic` filter returns empty** — PDF chunks lack `topic` metadata. Use `grade_level` only.
-2. **Telegram 4096-char limit** — use `_reply_long()` at `bot.py:1416` to split.
+2. **Telegram 4096-char limit** — use `_reply_long()` in `src/telegram/bot.py` to split.
 3. **`send_email()` silently returns False** — check return value when `email_host` is unset.
-4. **`requires_planning` from subtasks, NOT intent** — OrchestratorNode derives from `subtasks` count.
+4. **`requires_planning` is not derived from intent alone** — `OrchestratorNode` sets it from the complexity score plus memory, multi-hop, and cross-session signals (`src/graph/nodes/orchestrator.py`).
 5. **Weak topic detection order** — wire AFTER gamification, BEFORE `session.commit()`.
 6. **SECRET_KEY / JWT_SECRET defaults are fatal** — `guardrails/startup.py` calls `SystemExit` if defaults are unchanged.
 7. **Rate limiting disabled in tests** — conftest sets `rate_limit_enabled=False` via Settings override.
@@ -137,6 +136,8 @@ This file is kept under ~120 lines. When adding a module, create a file in `.ope
 - `docs/runbook.md` — Deployment, rollback, backup, incident response
 - `scripts/Git-Worktree/README.md` — `gt` worktree orchestrator docs
 - `~/.opencode/skills/gt/SKILL.md` — `gt` agent skill (auto-loaded for worktree tasks)
+- `docs/implementation-reference.md` — index of completed plan/spec packages for feature reference
+- `docs/adr/README.md` — architecture decision index
 
 ## Agent skills
 
