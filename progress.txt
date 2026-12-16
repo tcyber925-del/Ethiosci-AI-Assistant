@@ -1,3 +1,7 @@
+> Historical execution log (last entry 2026-05-26). Reviewed patterns live in
+> `docs/engineering-patterns.md`; the current Ralph log is
+> `scripts/ralph/progress.txt`.
+
 ## Codebase Patterns
 - Testing async SQLAlchemy mocks: For single `session.execute()` calls, use `AsyncMock(return_value=_make_result(...))`. For multiple sequential calls, use `session.execute = AsyncMock()` with `session.execute.side_effect = [result1, result2, ...]` where results are plain `MagicMock` objects (AsyncMock wraps them into coroutine return values automatically). Explicitly set `session.add = MagicMock()` since AsyncMock defaults return CoroutineMocks that don't track sync calls correctly.
 - Recovery dashboard pattern: create `GET /recovery/dashboard/{user_id}` combined endpoint returning weak topics + active plans + AI recommendations; frontend page at `dashboard/src/app/recovery/page.tsx` with student selector

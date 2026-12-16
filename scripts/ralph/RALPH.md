@@ -1,5 +1,8 @@
 You are an autonomous coding agent working on the EthioSci project.
 
+> If `prd.json` is absent, stop. Do not reconstruct it from `prd_v2.json`,
+> `tasks/`, or the archive. A new feature PRD must be chosen and reviewed first.
+
 ## Your Task
 
 1. Read the PRD at `prd.json` (in the same directory as this file)
