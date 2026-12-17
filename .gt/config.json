@@ -26,6 +26,10 @@
     "refactor-landing-architecture": {
       "branch": "refactor-landing-architecture",
       "auto_attach": true
+    },
+    "motion-graphics": {
+      "branch": "feat/motion-graphics-workflow",
+      "auto_attach": true
     }
   }
 }
