@@ -146,7 +146,8 @@ jobs:
             reason about a change, run only that file: `pytest tests/<file> -q`.
         run: |
           set -o pipefail
-          opencode run --model "$MODEL" --auto --archived "$PROMPT" 2>&1 | tee review.md
+          # Keep stderr (the process trace) out of the posted comment.
+          opencode run --model "$MODEL" --auto --archived "$PROMPT" | tee review.md
 
       - name: Post review comment
         env:
