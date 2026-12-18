@@ -113,10 +113,24 @@ jobs:
       # OpenCode V2 removed the `github` subcommand that the old composite
       # action (anomalyco/opencode/github@github-v1.2.19) invoked as
       # `opencode github run`, so install the CLI and call `opencode run`.
-      # No secrets are exposed to this step: the installer is unpinned.
+      # Download a pinned release and verify a pinned checksum instead of
+      # piping the installer script to bash: the script is unpinned and runs
+      # before steps that hold secrets, so it could persist a shim that reads
+      # them later. Bump the version and checksum together.
       - name: Install OpenCode
+        env:
+          OPENCODE_VERSION: v2.6.4
+          OPENCODE_SHA256: df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170
         run: |
-          curl -fsSL https://opencode.ai/install | bash
+          set -euo pipefail
+          asset="opencode-linux-x64.tar.gz"
+          base="https://github.com/anomalyco/opencode/releases/download/$OPENCODE_VERSION"
+          curl -fsSL "$base/$asset" -o "$RUNNER_TEMP/$asset"
+          cd "$RUNNER_TEMP"
+          echo "$OPENCODE_SHA256  $asset" | sha256sum -c -
+          tar -xzf "$asset"
+          mkdir -p "$HOME/.opencode/bin"
+          install -m 0755 opencode "$HOME/.opencode/bin/opencode"
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
 
       - name: Run OpenCode review
