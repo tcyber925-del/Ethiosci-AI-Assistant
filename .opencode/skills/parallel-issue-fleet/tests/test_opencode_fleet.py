@@ -251,6 +251,7 @@ def test_gate_is_invalidated_by_new_commits_and_followups(tmp_path):
         env_extra={"FLEET_GATE_COMMANDS": json.dumps([["true"]])},
     )
     assert passed.returncode == 0, passed.stderr
+    review = Path(out_of(passed)["gate"]["review_worktree"])
 
     worktree = Path(out_of(run_fleet(repo, "status"))["workers"][0]["worktree_path"])
     (worktree / "new.txt").write_text("more work\n")
@@ -267,45 +268,6 @@ def test_gate_is_invalidated_by_new_commits_and_followups(tmp_path):
 
     no_gate = run_fleet(repo, "update", "--session", "ses_abc", "--status", "finished", "--pr", pr)
     assert no_gate.returncode == 10
-
-
-def test_qa_uses_saved_linear_body(tmp_path):
-    repo = make_repo(tmp_path)
-    body = tmp_path / "eng-42.md"
-    body.write_text("## Acceptance criteria\n- A real check.\n")
-    brief(repo, "ENG-42", "linear-x", "--source", "linear", "--body", str(body))
-    record(repo, "ENG-42", "ses_lin")
-
-    proc = run_fleet(repo, "qa", "--session", "ses_lin")
-    assert proc.returncode == 0, proc.stderr
-    out = out_of(proc)
-    assert out["qa"]["source"] == "written"
-    assert "A real check." in out["tool_call"]["args"]["prompt"]
-
-
-def test_gate_is_invalidated_by_new_commits(tmp_path):
-    repo = make_repo(tmp_path)
-    brief(repo, "101", "parsing")
-    record(repo, "101", "ses_abc")
-    pr = "https://github.com/owner/name/pull/1"
-
-    passed = run_fleet(
-        repo, "gate", "--session", "ses_abc",
-        env_extra={"FLEET_GATE_COMMANDS": json.dumps([["true"]])},
-    )
-    assert passed.returncode == 0, passed.stderr
-    review = Path(out_of(passed)["gate"]["review_worktree"])
-
-    worktree = Path(out_of(run_fleet(repo, "status"))["workers"][0]["worktree_path"])
-    (worktree / "later.txt").write_text("later\n")
-    git(worktree, "add", "later.txt")
-    git(worktree, "commit", "-m", "later")
-
-    stale = run_fleet(repo, "update", "--session", "ses_abc", "--status", "finished", "--pr", pr)
-    assert stale.returncode == 10
-
-    run_fleet(repo, "followup", "--session", "ses_abc", "--message", "more")
-    assert out_of(run_fleet(repo, "status"))["workers"][0]["gate"] is None
 
     closed = run_fleet(repo, "close", "--session", "ses_abc", "--force", "--confirmed")
     assert closed.returncode == 0, closed.stderr

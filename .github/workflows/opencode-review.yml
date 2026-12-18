@@ -97,8 +97,9 @@ jobs:
       OPENCODE_CONFIG_CONTENT: |
         {"permission": {"edit": "deny"}}
     steps:
-      # Credentials must persist: the review reads the PR branch and `gh` posts
-      # with the same token.
+      # No persisted credentials: checkout would otherwise write github.token
+      # into .git/config, where the unpinned installer step could read it. The
+      # review only reads, and `gh` authenticates with GH_TOKEN from env.
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
@@ -107,7 +108,7 @@ jobs:
           # for issue_comment.
           ref: refs/pull/${{ github.event.pull_request.number || github.event.issue.number }}/head
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       # OpenCode V2 removed the `github` subcommand that the old composite
       # action (anomalyco/opencode/github@github-v1.2.19) invoked as

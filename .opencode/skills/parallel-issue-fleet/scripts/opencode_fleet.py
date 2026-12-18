@@ -473,6 +473,9 @@ def remove_review_worktree(worker: dict) -> dict:
     if not repo_dir:
         return {"removed": False, "reason": "no repo_dir recorded"}
     review = review_root(Path(repo_dir)) / f"review-{worker['issue']}"
+    recorded = (worker.get("gate") or {}).get("review_worktree")
+    if recorded:
+        review = Path(recorded)
     if not review.exists():
         return {"removed": False, "reason": "review worktree already gone"}
     proc = run(["git", "-C", repo_dir, "worktree", "remove", "--force", str(review)])
@@ -669,7 +672,11 @@ def cmd_brief(args) -> None:
         "session_id": None,
         "pr_url": None,
         "briefed_at": now(),
-        "body_path": args.body if args.source == "linear" else None,
+        "body_path": (
+            str(Path(args.body).resolve())
+            if args.source == "linear" and args.body
+            else None
+        ),
     }
     if not args.dry_run:
         add_worktree(repo_dir, branch, base_ref, worktree)
@@ -754,9 +761,15 @@ def cmd_update(args) -> None:
                 10,
             )
         try:
+            branch = git_lines(worker["worktree_path"], "rev-parse", "--abbrev-ref", "HEAD")[0]
             head = git_lines(worker["worktree_path"], "rev-parse", "HEAD")[0]
         except (GitError, IndexError, KeyError) as exc:
             die(f"cannot read the worker head to validate the gate: {exc}", 10)
+        if branch != worker["branch"]:
+            die(
+                f"worktree is on {branch}, expected {worker['branch']}; the gate cannot apply",
+                10,
+            )
         if gate.get("head") != head:
             die(
                 f"gate passed for {gate.get('head')}, but the worktree is at {head}; "
@@ -1146,9 +1159,27 @@ def cmd_gate(args) -> None:
         save_ledger(ledger)
 
     try:
-        head = git_lines(worker["worktree_path"], "rev-parse", "HEAD")[0]
-    except (GitError, IndexError):
-        head = None
+        current_branch = git_lines(worker["worktree_path"], "rev-parse", "--abbrev-ref", "HEAD")[0]
+        head = git_lines(worker["repo_dir"], "rev-parse", f"refs/heads/{worker['branch']}")[0]
+    except (GitError, IndexError, KeyError):
+        current_branch, head = "", None
+    if head is None or current_branch != worker["branch"]:
+        with ledger_lock():
+            ledger = load_ledger()
+            worker = worker_by_session(ledger, args.session)
+            worker["gate"] = {
+                "ok": False,
+                "head": head,
+                "at": now(),
+                "error": f"worktree is on {current_branch or 'unknown'}, expected "
+                f"{worker['branch']}; refusing to gate",
+            }
+            save_ledger(ledger)
+        die(
+            f"cannot gate: worktree is on {current_branch or 'unknown'}, expected "
+            f"{worker['branch']}",
+            10,
+        )
     review = prepare_review_worktree(worker)
     interpreter = worker_interpreter(worker)
     results = []
