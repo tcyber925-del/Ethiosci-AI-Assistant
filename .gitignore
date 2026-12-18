@@ -69,6 +69,10 @@ dashboard/test-results/
 # Worktrees
 .worktrees/
 
+# Parallel issue fleet state (ledger, review worktrees)
+.fleet/
+.pytest_cache/
+
 # Duplicate scripts directory (operational artifact from gt)
 scripts/scripts/
 
