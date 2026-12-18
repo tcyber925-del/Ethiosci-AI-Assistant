@@ -13,9 +13,8 @@ class LocalFileStorage(StorageAdapter):
 
     async def store(self, file_path: Path, workspace_id: str, ko_id: str, filename: str) -> str:
         ws_id, ko_id, safe_name = safe_storage_parts(workspace_id, ko_id, filename)
-        dest_dir = safe_resolved(self.base_path, f"{ws_id}/{ko_id}")
-        dest = dest_dir / safe_name
-        safe_resolved(self.base_path, f"{ws_id}/{ko_id}/{safe_name}")
+        dest = safe_resolved(self.base_path, f"{ws_id}/{ko_id}/{safe_name}")
+        dest_dir = dest.parent
 
         await asyncio.to_thread(dest_dir.mkdir, parents=True, exist_ok=True)
         await asyncio.to_thread(shutil.copy2, str(file_path), str(dest))

@@ -1,6 +1,15 @@
 from __future__ import annotations
 
+import unicodedata
 from pathlib import Path
+
+
+def _has_control_characters(value: str) -> bool:
+    return any(unicodedata.category(char) == "Cc" for char in value)
+
+
+def _strip_control_characters(value: str) -> str:
+    return "".join(char for char in value if unicodedata.category(char) != "Cc")
 
 
 def validate_storage_key(key: str) -> None:
@@ -14,12 +23,12 @@ def validate_storage_key(key: str) -> None:
 def safe_storage_parts(workspace_id: str, ko_id: str, filename: str) -> tuple[str, str, str]:
     """Validate structural components; reduce filename to its basename."""
     for label, part in (("workspace_id", workspace_id), ("ko_id", ko_id)):
-        if not part or part in (".", "..") or "\\" in part or "\x00" in part:
+        if not part or part in (".", "..") or "\\" in part or _has_control_characters(part):
             raise ValueError(f"Invalid {label}: {part!r}")
         if Path(part).name != part:
             raise ValueError(f"Invalid {label}: {part!r}")
-    safe_name = Path(filename).name
-    if not safe_name or safe_name in (".", "..") or "\\" in safe_name or "\x00" in safe_name:
+    safe_name = _strip_control_characters(Path(filename).name)
+    if not safe_name or safe_name in (".", "..") or "\\" in safe_name:
         raise ValueError(f"Invalid filename: {filename!r}")
     return workspace_id, ko_id, safe_name
 
