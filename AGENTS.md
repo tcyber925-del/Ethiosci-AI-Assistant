@@ -152,3 +152,13 @@ Issues use the five canonical triage labels. See `docs/agents/triage-labels.md`.
 ### Domain docs
 
 Single-context layout. See `docs/agents/domain.md`.
+
+## Cross-Agent Setup (Devin Cloud & Local)
+
+- **Repo layout:** in this repository checkout the codebase is at the repo root (`src/`, `dashboard/`, `tests/`). The `1-Projects/p000-Active/...` path at the top of this file only applies inside the author's Obsidian vault.
+- **Scoped rules:** `dashboard/AGENTS.md` (frontend design systems, error handling, checks) and `src/export/AGENTS.md` (DOCX/PDF export). Read the one for the directory you edit.
+- **Dashboard checks:** `cd dashboard && npx tsc --noEmit && npm run lint && npm test` — run alongside the Python checks when a change touches `dashboard/`.
+- **Codebase patterns:** read the `## Codebase Patterns` section at the top of `progress.txt` before backend feature work.
+- **Commits:** conventional commits with a scope, e.g. `fix(llm): ...`, `feat(dashboard): ...`.
+- **Skills:** repo skills live in `.agents/skills/<name>/SKILL.md` (`.claude/skills/` are symlinks to the same folders). PR loop: `pr-read`, `pr-auto`, `pr-push`, `pr-verify`, `pr-goal`; PRD loop: `ralph`; worktrees: `gt`.
+- **Secrets:** never read, copy, or commit values from `.env*`, `railway-tokens.yml`, or `railway-login.yml`; `.env.example` lists variable names.
