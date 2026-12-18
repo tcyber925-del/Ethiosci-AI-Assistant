@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -236,9 +237,37 @@ def test_gate_must_pass_before_finished(tmp_path):
 
     review_worktree = Path(out_of(passed)["gate"]["review_worktree"])
     assert review_worktree.exists()
+    # A locked review worktree must keep the slot rather than report success.
+    git(repo, "worktree", "lock", str(review_worktree))
+    blocked = run_fleet(repo, "close", "--session", "ses_abc", "--confirmed")
+    assert blocked.returncode == 13
+    assert out_of(run_fleet(repo, "status"))["live"] == 1
+    git(repo, "worktree", "unlock", str(review_worktree))
+
     closed = run_fleet(repo, "close", "--session", "ses_abc", "--confirmed")
     assert closed.returncode == 0, closed.stderr
     assert not review_worktree.exists()
+
+
+def test_gate_result_is_discarded_when_followup_runs_mid_gate(tmp_path):
+    repo = make_repo(tmp_path)
+    brief(repo, "101", "parsing")
+    record(repo, "101", "ses_abc")
+    # The gate command itself sends a followup, which must invalidate the run.
+    interleave = [
+        "sh",
+        "-c",
+        f"{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPT))} "
+        "followup --session ses_abc --message mid-gate",
+    ]
+
+    proc = run_fleet(
+        repo, "gate", "--session", "ses_abc",
+        env_extra={"FLEET_GATE_COMMANDS": json.dumps([interleave])},
+    )
+    assert proc.returncode == 10
+    assert "discarded" in out_of(proc)["note"]
+    assert out_of(run_fleet(repo, "status"))["workers"][0]["gate"] is None
 
 
 def test_gate_is_invalidated_by_new_commits_and_followups(tmp_path):

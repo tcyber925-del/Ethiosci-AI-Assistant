@@ -1090,6 +1090,20 @@ def cmd_close(args) -> None:
         )
         raise SystemExit(13)
     review_cleanup = remove_review_worktree(worker)
+    if review_cleanup.get("error"):
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "worker": worker,
+                    "review_cleanup": review_cleanup,
+                    "note": "review worktree removal failed; the slot stays reserved. Resolve "
+                    "it and re-run close --confirmed.",
+                },
+                indent=2,
+            )
+        )
+        raise SystemExit(13)
     worker.update(state=CLOSED, closed_at=now(), cleanup=cleanup, review_cleanup=review_cleanup)
     save_ledger(ledger)
     print(
@@ -1154,8 +1168,16 @@ def cmd_gate(args) -> None:
         if not Path(worker["worktree_path"]).is_dir():
             die(f"worktree {worker['worktree_path']} is missing", 4)
         # Clear any previous pass first: if this run dies midway, the old pass
-        # must not survive in the ledger.
-        worker["gate"] = {"ok": False, "state": "running", "at": now()}
+        # must not survive in the ledger. The generation lets the final save
+        # detect a followup or close that happened while the gate ran.
+        generation = (worker.get("gate_generation") or 0) + 1
+        worker["gate_generation"] = generation
+        worker["gate"] = {
+            "ok": False,
+            "state": "running",
+            "generation": generation,
+            "at": now(),
+        }
         save_ledger(ledger)
 
     try:
@@ -1201,9 +1223,25 @@ def cmd_gate(args) -> None:
     with ledger_lock():
         ledger = load_ledger()
         worker = worker_by_session(ledger, args.session)
+        current = worker.get("gate") or {}
+        if worker["state"] == CLOSED or current.get("generation") != generation:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "issue": worker["issue"],
+                        "gate": current,
+                        "note": "the worker changed while the gate ran; result discarded. "
+                        "Re-run gate.",
+                    },
+                    indent=2,
+                )
+            )
+            raise SystemExit(10)
         worker["gate"] = {
             "ok": ok,
             "head": head,
+            "generation": generation,
             "at": now(),
             "review_worktree": str(review),
             "results": results,

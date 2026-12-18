@@ -133,14 +133,20 @@ jobs:
           install -m 0755 opencode "$HOME/.opencode/bin/opencode"
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
 
+      # Fetch the diff with the token here, so the agent step needs none.
+      - name: Fetch pull request diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr diff "$PR_NUMBER" > pr.diff
+
       - name: Run OpenCode review
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          GH_TOKEN: ${{ github.token }}
           NO_COLOR: "1"
           PROMPT: |
             Review pull request #${{ github.event.pull_request.number || github.event.issue.number }} in ${{ github.repository }} as an advisory reviewer: report findings only —
             do not edit code, push commits, or submit formal approvals.
+            The diff is saved at pr.diff in the working directory; read it first.
             Read AGENTS.md first and check the change against this repository's rules:
             - Python 3.12+, async everywhere (asyncpg, httpx); flag blocking calls in async paths.
             - The product is EthioSci; subjects are biology, chemistry, physics, mathematics (Grades 7-12).
@@ -155,7 +161,7 @@ jobs:
             Then check for code quality issues and potential bugs.
             Cite file paths for each finding, ordered by severity. If nothing needs attention, say so briefly.
 
-            Work from the diff (`gh pr diff $PR_NUMBER`) and targeted file reads only. Do not run the full test
+            Work from pr.diff and targeted file reads only. Do not run the full test
             suite, typecheck, or lint: CI already gates those. If a test is needed to
             reason about a change, run only that file: `pytest tests/<file> -q`.
         run: |
