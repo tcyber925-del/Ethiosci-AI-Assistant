@@ -22,6 +22,8 @@ Usage:
     opencode_fleet.py update   --session ses_abc --status finished [--pr <url>]
     opencode_fleet.py status
     opencode_fleet.py diff     --session ses_abc [--name-only]
+    opencode_fleet.py gate     --session ses_abc
+    opencode_fleet.py qa       --session ses_abc [--body issue.md --labels ready-for-agent]
     opencode_fleet.py verify-isolation
     opencode_fleet.py followup --session ses_abc --message "..."
     opencode_fleet.py close    --session ses_abc [--force] [--confirmed]
@@ -29,7 +31,9 @@ Usage:
 
 Environment:
     FLEET_LEDGER         ledger path, default .fleet/ledger.json
-    FLEET_WORKTREE_ROOT  worktree parent, default /tmp/opencode/fleet-worktrees
+    FLEET_WORKTREE_ROOT  worktree parent, default <repo>/.worktrees/fleet
+    FLEET_REVIEW_ROOT    review worktree parent, default <worktree root>/review
+    FLEET_GATE_COMMANDS  JSON list of argv lists overriding the gate commands
 """
 
 from __future__ import annotations
@@ -47,8 +51,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_LEDGER = ".fleet/ledger.json"
-DEFAULT_WORKTREE_ROOT = "/tmp/opencode/fleet-worktrees"
-DEFAULT_MAX_WORKERS = 4
+DEFAULT_WORKTREE_ROOT = ".worktrees/fleet"
+DEFAULT_REVIEW_ROOT = "review"
+DEFAULT_MAX_WORKERS = 3
+
+# The repository's gate. `python` is replaced by the worker's interpreter.
+DEFAULT_GATE_COMMANDS = [
+    ["python", "-m", "pytest", "tests/", "-q", "-k", "not slow"],
+    ["python", "-m", "ruff", "check", "."],
+    ["python", "-m", "mypy", "src/"],
+]
 
 PENDING = "pending_create"
 WORKING = "working"
@@ -127,6 +139,26 @@ _ANY_LIST_ITEM = re.compile(r"^(?:[-*]|\d+\.)\s+(?:\[[ xX]\](?:\s+|$))?(.*)$")
 # section must not borrow that section's list.
 _SECTION_HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+\*\*[.:]?$)")
 
+# Boilerplate checklists ("Feature works as described", "Tests pass") are
+# technically criteria but give a reviewer nothing to check.
+_GENERIC_CRITERIA = re.compile(
+    r"^(?:"
+    r"feature works as described|"
+    r"(?:all )?tests? pass|"
+    r"code follows project conventions|"
+    r"follow existing patterns in the codebase|"
+    r"implement as described|"
+    r"update documentation if needed|"
+    r"documentation updated"
+    r")\.?$",
+    re.IGNORECASE,
+)
+
+
+def weak_criteria(criteria: list[str]) -> list[str]:
+    """Criteria that restate 'it works' instead of stating a checkable result."""
+    return [item for item in criteria if _GENERIC_CRITERIA.match(item.strip())]
+
 
 def _collect_list(lines: list[str], start: int) -> list[str]:
     """Collect the list that follows a criteria heading, stopping at prose."""
@@ -203,6 +235,14 @@ def readiness(body: str, labels: list[str] | None = None) -> dict:
     state its own weakness.
     """
     labels = [label.strip().lower() for label in (labels or []) if label.strip()]
+    if "ready-for-human" in labels:
+        return {
+            "ready": False,
+            "source": None,
+            "reason": "ready-for-human label: this issue is reserved for a human implementer, "
+            "not an agent. Remove the label or hand it to a person.",
+            "criteria": written_criteria(body),
+        }
     block = triage_block(body)
     if block is not None:
         criteria = _criteria_from(block)
@@ -220,13 +260,23 @@ def readiness(body: str, labels: list[str] | None = None) -> dict:
 
     criteria = written_criteria(body)
     if criteria:
+        weak = weak_criteria(criteria)
+        reason = (
+            "no triage block; dispatching on the issue's own acceptance criteria. "
+            "These are not independent of the worker's reading, so the review report must "
+            "say so."
+        )
+        if weak:
+            reason += (
+                f" {len(weak)} of {len(criteria)} criteria are generic restatements "
+                '("tests pass", "works as described"); review must judge them itself.'
+            )
         return {
             "ready": True,
             "source": "written",
-            "reason": "no triage block; dispatching on the issue's own acceptance criteria. "
-            "These are not independent of the worker's reading, so the review report must "
-            "say so.",
+            "reason": reason,
             "criteria": criteria,
+            "weak": weak,
         }
 
     if "ready-for-agent" in labels:
@@ -348,8 +398,18 @@ def fenced(text: str) -> str:
 # ---------------------------------------------------------------- git / worktrees
 
 
-def worktree_root() -> Path:
-    return Path(os.environ.get("FLEET_WORKTREE_ROOT", DEFAULT_WORKTREE_ROOT)).expanduser()
+def worktree_root(repo_dir: Path | None = None) -> Path:
+    override = os.environ.get("FLEET_WORKTREE_ROOT")
+    if override:
+        return Path(override).expanduser()
+    return ((repo_dir or Path.cwd()) / DEFAULT_WORKTREE_ROOT).resolve()
+
+
+def review_root(repo_dir: Path) -> Path:
+    override = os.environ.get("FLEET_REVIEW_ROOT")
+    if override:
+        return Path(override).expanduser()
+    return worktree_root(repo_dir) / DEFAULT_REVIEW_ROOT
 
 
 def repo_root() -> Path:
@@ -370,9 +430,9 @@ def resolve_base(repo_dir: Path, base: str) -> str:
     return f"origin/{base}" if proc.returncode == 0 else base
 
 
-def worktree_path_for(repo: str, issue: str, slug: str) -> Path:
+def worktree_path_for(repo: str, issue: str, slug: str, repo_dir: Path) -> Path:
     name = repo.split("/")[-1]
-    return worktree_root() / f"{name}-{issue.lower()}-{slug}"
+    return worktree_root(repo_dir) / f"{name}-{issue.lower()}-{slug}"
 
 
 def branch_exists(repo_dir: Path, branch: str) -> bool:
@@ -426,19 +486,24 @@ Workflow:
 2. Run `git rev-parse --abbrev-ref HEAD` and confirm it is `{branch}`.
    If it is not, stop and report why. Do not edit files.
 3. Read AGENTS.md and the repository instructions.
-4. Confirm you import this worktree's code, not the base checkout's editable
-   install: `PYTHONPATH={worktree} python -c "import src; print(src.__file__)"`
+4. Confirm you import this worktree's code. `sys.path[0]` is the current
+   directory, so this check only means something from inside the worktree:
+   `PYTHONPATH={worktree} python -c "import src; print(src.__file__)"`
    must print a path under {worktree}.
-5. Inspect the issue, the relevant implementation, and the tests.
-6. Implement only this issue's requirements. Do not touch unrelated code.
-7. Add or update tests. Run this repository's gate from the worktree:
+5. Set up an environment inside the worktree if the shared one lacks test
+   dependencies: `uv venv .venv && uv pip install -e ".[dev]"`, then use
+   `.venv/bin/python`. Never install into /tmp; it has a quota.
+6. Inspect the issue, the relevant implementation, and the tests.
+7. Implement only this issue's requirements. Do not touch unrelated code.
+8. Add or update tests. Run this repository's gate from the worktree:
    - `pytest tests/ -v -k "not slow"`
    - `ruff check .`
    - `mypy src/`
-   - `pre-commit run --all-files` when hooks are installed
-8. Review `git diff` for unrelated changes, regressions, and accidental secrets.
-9. Commit and push only `{branch}`. Open a pull request against `{base}`
-   without the draft flag.
+   - `pre-commit run --files <changed files>` (never --all-files: this repo has
+     formatting debt that rewrites unrelated files)
+9. Review `git diff` for unrelated changes, regressions, and accidental secrets.
+10. Commit and push only `{branch}`. Open a pull request against `{base}`
+    without the draft flag.
 
 Constraints:
 - Do not merge the pull request. Do not push to `{base}`. Do not force-push.
@@ -493,6 +558,31 @@ def classify(status: str | None, detail: str | None, pr_url: str | None) -> str:
     return UNKNOWN
 
 
+def qa_prompt(worker: dict, readiness_result: dict) -> str:
+    criteria = "\n".join(f"- [ ] {item}" for item in readiness_result["criteria"]) or "(none)"
+    pr_url = worker.get("pr_url") or "(no PR recorded yet)"
+    base_ref = worker.get("base_ref") or worker.get("base")
+    return f"""You are the independent QA reviewer for {worker['repo']}#{worker['issue']}.
+You did not write this change. Do not edit files, push, or merge.
+
+Worker branch: {worker['branch']}
+Worker worktree: {worker['worktree_path']}
+Base ref: {base_ref}
+Pull request: {pr_url}
+
+Acceptance criteria (source: {readiness_result['source']}):
+{criteria}
+
+Review:
+1. Read the diff: `gh pr diff <n>`, or
+   `git -C {worker['repo_dir']} diff {base_ref}...{worker['branch']}`.
+2. Check every criterion above against the diff, and nothing beyond them.
+3. Look for scope creep, regressions, secrets, and tests that were weakened or skipped.
+4. Report APPROVE or CHANGES with blocking findings as file:line.
+
+Do not merge. Do not modify the branch."""
+
+
 # ---------------------------------------------------------------- commands
 
 
@@ -535,7 +625,7 @@ def cmd_brief(args) -> None:
 
     repo_dir = Path(args.repo_dir).resolve() if args.repo_dir else repo_root()
     base_ref = resolve_base(repo_dir, args.base)
-    worktree = worktree_path_for(args.repo, issue, args.slug)
+    worktree = worktree_path_for(args.repo, issue, args.slug, repo_dir)
 
     if args.source == "linear":
         prompt = linear_worker_prompt(args.repo, issue, branch, args.base, worktree, repo_dir,
@@ -636,6 +726,12 @@ def cmd_update(args) -> None:
     if args.pr:
         worker["pr_url"] = args.pr
     state = classify(args.status, args.status_detail, worker.get("pr_url"))
+    if state == REVIEW_READY and not (worker.get("gate") or {}).get("ok"):
+        die(
+            f"worker {worker['repo']}#{worker['issue']} has no passing gate; "
+            f"run `gate --session {worker['session_id']}` first",
+            10,
+        )
     worker.update(
         state=state,
         subagent_status=args.status,
@@ -751,12 +847,13 @@ def base_checkout_leaks(worker: dict) -> list[str]:
     if not repo_dir or not Path(repo_dir).exists():
         return [f"{worker['repo']}#{worker['issue']}: base checkout {repo_dir} is missing"]
     leaks = []
+    root = worktree_root(Path(repo_dir)).resolve()
     for line in git_lines(repo_dir, "status", "--porcelain"):
         path = line[3:].strip()
         # Fleet bookkeeping and worktrees are expected, not worker leaks.
         if ".fleet" in Path(path).parts:
             continue
-        if Path(path).resolve().is_relative_to(worktree_root().resolve()):
+        if (Path(repo_dir) / path).resolve().is_relative_to(root):
             continue
         leaks.append(line)
     return leaks
@@ -962,6 +1059,141 @@ def cmd_close(args) -> None:
     )
 
 
+def gate_commands() -> list[list[str]]:
+    raw = os.environ.get("FLEET_GATE_COMMANDS")
+    if not raw:
+        return DEFAULT_GATE_COMMANDS
+    try:
+        commands = json.loads(raw)
+    except json.JSONDecodeError:
+        die("FLEET_GATE_COMMANDS is not valid JSON", 2)
+    if not isinstance(commands, list) or not all(isinstance(item, list) for item in commands):
+        die("FLEET_GATE_COMMANDS must be a JSON list of argv lists", 2)
+    return commands
+
+
+def worker_interpreter(worker: dict) -> str:
+    for base in (worker.get("worktree_path"), worker.get("repo_dir")):
+        if base:
+            candidate = Path(base) / ".venv" / "bin" / "python"
+            if candidate.exists():
+                return str(candidate)
+    return sys.executable
+
+
+def prepare_review_worktree(worker: dict) -> Path:
+    repo_dir = worker.get("repo_dir")
+    if not repo_dir:
+        die("no repo_dir recorded for this worker", 2)
+    review = review_root(Path(repo_dir)) / f"review-{worker['issue']}"
+    if review.exists():
+        run(["git", "-C", repo_dir, "worktree", "remove", "--force", str(review)])
+        run(["git", "-C", repo_dir, "worktree", "prune"])
+    review.parent.mkdir(parents=True, exist_ok=True)
+    proc = run(["git", "-C", repo_dir, "worktree", "add", "--detach", str(review),
+                worker["branch"]])
+    if proc.returncode != 0:
+        die(f"cannot create review worktree: {proc.stderr.strip()}", 4)
+    return review
+
+
+def cmd_gate(args) -> None:
+    ledger = load_ledger()
+    worker = worker_by_session(ledger, args.session)
+    if worker["state"] in {CLOSED, LAUNCH_FAILED}:
+        die(f"session {worker['session_id']} is {worker['state']}; it cannot be gated", 3)
+    if not Path(worker["worktree_path"]).is_dir():
+        die(f"worktree {worker['worktree_path']} is missing", 4)
+
+    review = prepare_review_worktree(worker)
+    interpreter = worker_interpreter(worker)
+    results = []
+    ok = True
+    for template in gate_commands():
+        argv = [interpreter if part == "python" else part for part in template]
+        proc = run(argv, cwd=review)
+        results.append(
+            {
+                "command": argv,
+                "returncode": proc.returncode,
+                "tail": (proc.stdout + proc.stderr).strip()[-2000:],
+            }
+        )
+        if proc.returncode != 0:
+            ok = False
+            break
+
+    with ledger_lock():
+        ledger = load_ledger()
+        worker = worker_by_session(ledger, args.session)
+        worker["gate"] = {
+            "ok": ok,
+            "at": now(),
+            "review_worktree": str(review),
+            "results": results,
+        }
+        save_ledger(ledger)
+    print(json.dumps({"ok": ok, "issue": worker["issue"], "gate": worker["gate"]}, indent=2))
+    if not ok:
+        raise SystemExit(10)
+
+
+def cmd_qa(args) -> None:
+    ledger = load_ledger()
+    worker = worker_by_session(ledger, args.session)
+    if worker["state"] in {CLOSED, LAUNCH_FAILED}:
+        die(f"session {worker['session_id']} is {worker['state']}; it cannot be reviewed", 3)
+
+    if args.body:
+        try:
+            body = Path(args.body).read_text(encoding="utf-8")
+        except OSError as exc:
+            die(f"cannot read --body {args.body}: {exc}", 2)
+        labels = [label for label in (args.labels or "").split(",") if label.strip()]
+    else:
+        issue_api = f"repos/{worker['repo']}/issues/{worker['issue']}"
+        body_proc = run(["gh", "api", issue_api, "--jq", ".body"])
+        if body_proc.returncode != 0:
+            die(f"cannot read issue with gh: {body_proc.stderr.strip()}", 2)
+        labels_proc = run(["gh", "api", issue_api, "--jq", '[.labels[].name] | join(",")'])
+        body = body_proc.stdout
+        labels = [label for label in labels_proc.stdout.strip().split(",") if label]
+
+    result = readiness(body, labels)
+    if not result["ready"]:
+        die(f"issue is not ready for QA review: {result['reason']}", 1)
+
+    prompt = qa_prompt(worker, result)
+    with ledger_lock():
+        ledger = load_ledger()
+        worker = worker_by_session(ledger, args.session)
+        worker["qa"] = {
+            "requested_at": now(),
+            "source": result["source"],
+            "criteria": result["criteria"],
+            "weak": result.get("weak", []),
+        }
+        save_ledger(ledger)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "issue": worker["issue"],
+                "qa": worker["qa"],
+                "tool_call": {
+                    "tool": "subagent",
+                    "args": {
+                        "agent": "general",
+                        "description": f"Fleet QA: {worker['repo']}#{worker['issue']}",
+                        "prompt": prompt,
+                    },
+                },
+            },
+            indent=2,
+        )
+    )
+
+
 def cmd_readiness(args) -> None:
     if args.body:
         try:
@@ -1026,6 +1258,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("verify-isolation", help="check worktrees, branches, sessions, and PRs")
     p.set_defaults(func=cmd_verify_isolation)
+
+    p = sub.add_parser("gate", help="run the repo gate in a review worktree and record the result")
+    p.add_argument("--session", required=True)
+    p.set_defaults(func=cmd_gate)
+
+    p = sub.add_parser("qa", help="print an independent QA reviewer subagent call")
+    p.add_argument("--session", required=True)
+    p.add_argument("--body", help="issue body file; omit to read it with gh")
+    p.add_argument("--labels", help="comma-separated labels, when --body is given")
+    p.set_defaults(func=cmd_qa)
 
     p = sub.add_parser("followup", help="log a correction and print the subagent message call")
     p.add_argument("--session", required=True)

@@ -31,7 +31,7 @@ Check these before dispatching anything.
 Run `python3 scripts/opencode_fleet.py` from this skill directory
 (`.opencode/skills/parallel-issue-fleet/`). The ledger lives at `.fleet/ledger.json`
 in that directory; set `FLEET_LEDGER` to move it. Worktrees default to
-`/tmp/opencode/fleet-worktrees`; set `FLEET_WORKTREE_ROOT` to move them.
+`<repo>/.worktrees/fleet`; set `FLEET_WORKTREE_ROOT` to move them.
 
 The end-to-end checklist is `references/workflow.md`. The sections below explain
 why each step exists.
@@ -65,7 +65,10 @@ Exit 0 means dispatchable. `source` says why:
   checklist; review must say so.
 
 Exit 1 means unspecified: run triage or write criteria into the issue first.
-A malformed triage block is never overridden by a label.
+A malformed triage block is never overridden by a label, and an issue labeled
+`ready-for-human` is always refused. Criteria that only restate "it works"
+("tests pass", "feature works as described") are returned under `weak`; review
+must judge those itself.
 
 Review against the criteria, not your own reading of the issue. Record the
 criteria: the worker reads them from the issue body, and `brief` has no criteria
@@ -80,7 +83,7 @@ python3 scripts/opencode_fleet.py brief --repo owner/name --issue 101 --slug par
 ```
 
 `brief` refuses a second live worker for the same issue or branch (exit 9) and a
-fifth live worker (exit 7, override with `--max-workers`). A pending brief holds
+fourth live worker (exit 7, override with `--max-workers`). A pending brief holds
 its slot until recorded or marked failed. It creates the worktree on
 `issue/<n>-<slug>` from `origin/<base>` when available, then prints a
 `tool_call` for the `subagent` tool. Make that call with your own tool, then:
@@ -97,9 +100,9 @@ Preview without creating anything:
 python3 scripts/opencode_fleet.py brief --repo owner/name --issue 101 --slug parsing --dry-run
 ```
 
-The cap is 4 by default. It is a ceiling on reviewable work, not on machines:
-the coordinator must read every diff, and past four the review stops being real.
-Free slots with `close`.
+The cap is 3 by default. It is a ceiling on reviewable work, not on machines:
+the coordinator must read every diff, and past three the review stops being
+real. Free slots with `close`.
 
 ### 4. Verify isolation
 
@@ -126,6 +129,14 @@ listed under `problems`.
 
 ### 5. Review
 
+Gate the worker first. `gate` creates a detached review worktree at the
+worker's head, runs the repository gate there, and records the result:
+
+```bash
+python3 scripts/opencode_fleet.py gate --session <id>
+# exit 10 on failure; `update --status finished` is refused without a passing gate
+```
+
 Read each worker's changes without entering its worktree to edit:
 
 ```bash
@@ -136,9 +147,16 @@ python3 scripts/opencode_fleet.py diff --session <id> --name-only # file list
 `diff` prefers `gh pr diff` and degrades to `git diff <base>...HEAD` in the
 worker's worktree (`degraded: true` when the PR diff failed).
 
-Run this repository's full gate yourself against the worker's head in a
-separate review worktree, not the base checkout, and compare with the worker's
-report. Do not rely on the report alone.
+Then get an independent read. `qa` fetches the issue (or takes `--body`),
+re-runs the readiness gate, and prints a `subagent` call for a reviewer that
+did not write the change:
+
+```bash
+python3 scripts/opencode_fleet.py qa --session <id>
+```
+
+Dispatch the printed call and compare its verdict with your own reading. Do not
+rely on the worker's report alone.
 
 Send corrections without blocking:
 
@@ -186,7 +204,7 @@ brief embeds it as fenced data, so workers need no Linear access. The branch is
 
 - **Keep every worker in its own worktree and branch.** Never give two workers
   the same branch; branch collisions produce force-push races.
-- **Keep the fleet at 4 or fewer** unless there is a reason to raise it.
+- **Keep the fleet at 3 or fewer** unless there is a reason to raise it.
 - **Never merge; merging is a human action.** Require passing verification and
   explicit approval.
 - **Run `verify-isolation` after every wave.** The brief's `cd` is not enforced.
@@ -210,8 +228,8 @@ Reference files:
 Scripts:
 
 - `scripts/opencode_fleet.py` - `readiness`, `brief`, `record`, `launch-failed`,
-  `update`, `status`, `diff`, `verify-isolation`, `followup`, `close`. Stdlib
-  only; prints JSON.
+  `update`, `status`, `diff`, `gate`, `qa`, `verify-isolation`, `followup`,
+  `close`. Stdlib only; prints JSON.
 
 Tests:
 
