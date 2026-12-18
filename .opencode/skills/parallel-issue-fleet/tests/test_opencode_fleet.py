@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -234,11 +235,82 @@ def test_gate_must_pass_before_finished(tmp_path):
     assert updated.returncode == 0, updated.stderr
     assert out_of(updated)["worker"]["state"] == "review_ready"
 
+    review_worktree = Path(out_of(passed)["gate"]["review_worktree"])
+    assert review_worktree.exists()
+    # A locked review worktree must keep the slot rather than report success.
+    git(repo, "worktree", "lock", str(review_worktree))
+    blocked = run_fleet(repo, "close", "--session", "ses_abc", "--confirmed")
+    assert blocked.returncode == 13
+    assert out_of(run_fleet(repo, "status"))["live"] == 1
+    git(repo, "worktree", "unlock", str(review_worktree))
+
+    closed = run_fleet(repo, "close", "--session", "ses_abc", "--confirmed")
+    assert closed.returncode == 0, closed.stderr
+    assert not review_worktree.exists()
+
+
+def test_gate_result_is_discarded_when_followup_runs_mid_gate(tmp_path):
+    repo = make_repo(tmp_path)
+    brief(repo, "101", "parsing")
+    record(repo, "101", "ses_abc")
+    # The gate command itself sends a followup, which must invalidate the run.
+    interleave = [
+        "sh",
+        "-c",
+        f"{shlex.quote(sys.executable)} {shlex.quote(str(SCRIPT))} "
+        "followup --session ses_abc --message mid-gate",
+    ]
+
+    proc = run_fleet(
+        repo, "gate", "--session", "ses_abc",
+        env_extra={"FLEET_GATE_COMMANDS": json.dumps([interleave])},
+    )
+    assert proc.returncode == 10
+    assert "discarded" in out_of(proc)["note"]
+    assert out_of(run_fleet(repo, "status"))["workers"][0]["gate"] is None
+
+
+def test_gate_is_invalidated_by_new_commits_and_followups(tmp_path):
+    repo = make_repo(tmp_path)
+    brief(repo, "101", "parsing")
+    record(repo, "101", "ses_abc")
+    pr = "https://github.com/owner/name/pull/1"
+    passed = run_fleet(
+        repo, "gate", "--session", "ses_abc",
+        env_extra={"FLEET_GATE_COMMANDS": json.dumps([["true"]])},
+    )
+    assert passed.returncode == 0, passed.stderr
+    review = Path(out_of(passed)["gate"]["review_worktree"])
+
+    worktree = Path(out_of(run_fleet(repo, "status"))["workers"][0]["worktree_path"])
+    (worktree / "new.txt").write_text("more work\n")
+    git(worktree, "add", "new.txt")
+    git(worktree, "commit", "-m", "more work")
+
+    stale = run_fleet(repo, "update", "--session", "ses_abc", "--status", "finished", "--pr", pr)
+    assert stale.returncode == 10
+    assert "re-run" in json.loads(stale.stderr)["error"]
+
+    followup = run_fleet(repo, "followup", "--session", "ses_abc", "--message", "fix it")
+    assert followup.returncode == 0, followup.stderr
+    assert out_of(followup)["worker"]["gate"] is None
+
+    no_gate = run_fleet(repo, "update", "--session", "ses_abc", "--status", "finished", "--pr", pr)
+    assert no_gate.returncode == 10
+
+    closed = run_fleet(repo, "close", "--session", "ses_abc", "--force", "--confirmed")
+    assert closed.returncode == 0, closed.stderr
+    assert not review.exists()
+
 
 def test_qa_prints_independent_review_call(tmp_path):
     repo = make_repo(tmp_path)
     brief(repo, "101", "parsing")
     record(repo, "101", "ses_abc")
+    run_fleet(
+        repo, "update", "--session", "ses_abc", "--status", "working",
+        "--pr", "https://github.com/owner/name/pull/7",
+    )
     body = tmp_path / "issue.md"
     body.write_text("## Acceptance criteria\n- First.\n")
 
@@ -249,7 +321,23 @@ def test_qa_prints_independent_review_call(tmp_path):
     prompt = out["tool_call"]["args"]["prompt"]
     assert "independent QA" in prompt
     assert "- [ ] First." in prompt
+    assert "gh pr diff 7" in prompt
+    assert "<n>" not in prompt
     assert out["qa"]["source"] == "written"
+
+
+def test_qa_uses_saved_linear_body(tmp_path):
+    repo = make_repo(tmp_path)
+    body = tmp_path / "eng-42.md"
+    body.write_text("## Acceptance criteria\n- Linear check.\n")
+    brief(repo, "ENG-42", "linear-x", "--source", "linear", "--body", str(body))
+    record(repo, "ENG-42", "ses_lin")
+
+    proc = run_fleet(repo, "qa", "--session", "ses_lin")
+    assert proc.returncode == 0, proc.stderr
+    prompt = out_of(proc)["tool_call"]["args"]["prompt"]
+    assert "- [ ] Linear check." in prompt
+    assert "git -C" in prompt
 
 
 def test_qa_refuses_ready_for_human(tmp_path):

@@ -89,9 +89,6 @@ jobs:
       pull-requests: write
       issues: write
     env:
-      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-      GITHUB_TOKEN: ${{ github.token }}
-      GH_TOKEN: ${{ github.token }}
       MODEL: opencode/deepseek-v4.1-flash-free
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
       # `edit` covers edit/write/apply_patch/multiedit. `bash` stays allowed
@@ -100,26 +97,56 @@ jobs:
       OPENCODE_CONFIG_CONTENT: |
         {"permission": {"edit": "deny"}}
     steps:
-      # Credentials must persist: the review reads the PR branch and `gh` posts
-      # with the same token.
+      # No persisted credentials: checkout would otherwise write github.token
+      # into .git/config, where the unpinned installer step could read it. The
+      # review only reads, and `gh` authenticates with GH_TOKEN from env.
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          persist-credentials: true
+          # Review the PR head itself: the default is the merge commit (shallow,
+          # no base to diff against) for pull_request, and the default branch
+          # for issue_comment.
+          ref: refs/pull/${{ github.event.pull_request.number || github.event.issue.number }}/head
+          fetch-depth: 0
+          persist-credentials: false
 
       # OpenCode V2 removed the `github` subcommand that the old composite
       # action (anomalyco/opencode/github@github-v1.2.19) invoked as
       # `opencode github run`, so install the CLI and call `opencode run`.
+      # Download a pinned release and verify a pinned checksum instead of
+      # piping the installer script to bash: the script is unpinned and runs
+      # before steps that hold secrets, so it could persist a shim that reads
+      # them later. Bump the version and checksum together.
       - name: Install OpenCode
+        env:
+          OPENCODE_VERSION: v2.6.4
+          OPENCODE_SHA256: df2551f1e95cb7f2a2582643303693faf09d0cda16689d5f9f7b1ff380bdd170
         run: |
-          curl -fsSL https://opencode.ai/install | bash
+          set -euo pipefail
+          asset="opencode-linux-x64.tar.gz"
+          base="https://github.com/anomalyco/opencode/releases/download/$OPENCODE_VERSION"
+          curl -fsSL "$base/$asset" -o "$RUNNER_TEMP/$asset"
+          cd "$RUNNER_TEMP"
+          echo "$OPENCODE_SHA256  $asset" | sha256sum -c -
+          tar -xzf "$asset"
+          mkdir -p "$HOME/.opencode/bin"
+          install -m 0755 opencode "$HOME/.opencode/bin/opencode"
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+
+      # Fetch the diff with the token here, so the agent step needs none.
+      - name: Fetch pull request diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr diff "$PR_NUMBER" > pr.diff
 
       - name: Run OpenCode review
         env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          NO_COLOR: "1"
           PROMPT: |
-            Review this pull request as an advisory reviewer: report findings only —
+            Review pull request #${{ github.event.pull_request.number || github.event.issue.number }} in ${{ github.repository }} as an advisory reviewer: report findings only —
             do not edit code, push commits, or submit formal approvals.
+            The diff is saved at pr.diff in the working directory; read it first.
             Read AGENTS.md first and check the change against this repository's rules:
             - Python 3.12+, async everywhere (asyncpg, httpx); flag blocking calls in async paths.
             - The product is EthioSci; subjects are biology, chemistry, physics, mathematics (Grades 7-12).
@@ -134,16 +161,19 @@ jobs:
             Then check for code quality issues and potential bugs.
             Cite file paths for each finding, ordered by severity. If nothing needs attention, say so briefly.
 
-            Work from the diff and targeted file reads only. Do not run the full test
+            Work from pr.diff and targeted file reads only. Do not run the full test
             suite, typecheck, or lint: CI already gates those. If a test is needed to
             reason about a change, run only that file: `pytest tests/<file> -q`.
         run: |
           set -o pipefail
-          opencode run --model "$MODEL" --auto --archived "$PROMPT" 2>&1 | tee review.md
+          # Keep stderr (the process trace) out of the posted comment.
+          opencode run --model "$MODEL" --auto --archived "$PROMPT" | tee review.md
 
       - name: Post review comment
-        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -s review.md ]; then
-            gh pr comment "$PR_NUMBER" --body-file review.md
+          sed -r 's/\x1B\[[0-9;]*[mK]//g' review.md > review-clean.md
+          if [ -s review-clean.md ]; then
+            gh pr comment "$PR_NUMBER" --body-file review-clean.md
           fi

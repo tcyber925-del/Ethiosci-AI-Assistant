@@ -468,6 +468,23 @@ def remove_worktree(worker: dict) -> dict:
     return {"removed": True, "path": worktree}
 
 
+def remove_review_worktree(worker: dict) -> dict:
+    repo_dir = worker.get("repo_dir")
+    if not repo_dir:
+        return {"removed": False, "reason": "no repo_dir recorded"}
+    review = review_root(Path(repo_dir)) / f"review-{worker['issue']}"
+    recorded = (worker.get("gate") or {}).get("review_worktree")
+    if recorded:
+        review = Path(recorded)
+    if not review.exists():
+        return {"removed": False, "reason": "review worktree already gone"}
+    proc = run(["git", "-C", repo_dir, "worktree", "remove", "--force", str(review)])
+    if proc.returncode != 0:
+        return {"removed": False, "error": proc.stderr.strip()}
+    run(["git", "-C", repo_dir, "worktree", "prune"])
+    return {"removed": True, "path": str(review)}
+
+
 # ---------------------------------------------------------------- prompts
 
 
@@ -560,22 +577,26 @@ def classify(status: str | None, detail: str | None, pr_url: str | None) -> str:
 
 def qa_prompt(worker: dict, readiness_result: dict) -> str:
     criteria = "\n".join(f"- [ ] {item}" for item in readiness_result["criteria"]) or "(none)"
-    pr_url = worker.get("pr_url") or "(no PR recorded yet)"
     base_ref = worker.get("base_ref") or worker.get("base")
+    pr_url = worker.get("pr_url")
+    match = re.search(r"/pull/(\d+)", pr_url or "")
+    if match:
+        read_diff = f"`gh pr diff {match.group(1)}`"
+    else:
+        read_diff = f"`git -C {worker['repo_dir']} diff {base_ref}...{worker['branch']}`"
     return f"""You are the independent QA reviewer for {worker['repo']}#{worker['issue']}.
 You did not write this change. Do not edit files, push, or merge.
 
 Worker branch: {worker['branch']}
 Worker worktree: {worker['worktree_path']}
 Base ref: {base_ref}
-Pull request: {pr_url}
+Pull request: {pr_url or '(none recorded)'}
 
 Acceptance criteria (source: {readiness_result['source']}):
 {criteria}
 
 Review:
-1. Read the diff: `gh pr diff <n>`, or
-   `git -C {worker['repo_dir']} diff {base_ref}...{worker['branch']}`.
+1. Read the diff: {read_diff}.
 2. Check every criterion above against the diff, and nothing beyond them.
 3. Look for scope creep, regressions, secrets, and tests that were weakened or skipped.
 4. Report APPROVE or CHANGES with blocking findings as file:line.
@@ -651,6 +672,11 @@ def cmd_brief(args) -> None:
         "session_id": None,
         "pr_url": None,
         "briefed_at": now(),
+        "body_path": (
+            str(Path(args.body).resolve())
+            if args.source == "linear" and args.body
+            else None
+        ),
     }
     if not args.dry_run:
         add_worktree(repo_dir, branch, base_ref, worktree)
@@ -726,12 +752,30 @@ def cmd_update(args) -> None:
     if args.pr:
         worker["pr_url"] = args.pr
     state = classify(args.status, args.status_detail, worker.get("pr_url"))
-    if state == REVIEW_READY and not (worker.get("gate") or {}).get("ok"):
-        die(
-            f"worker {worker['repo']}#{worker['issue']} has no passing gate; "
-            f"run `gate --session {worker['session_id']}` first",
-            10,
-        )
+    if state == REVIEW_READY:
+        gate = worker.get("gate") or {}
+        if not gate.get("ok"):
+            die(
+                f"worker {worker['repo']}#{worker['issue']} has no passing gate; "
+                f"run `gate --session {worker['session_id']}` first",
+                10,
+            )
+        try:
+            branch = git_lines(worker["worktree_path"], "rev-parse", "--abbrev-ref", "HEAD")[0]
+            head = git_lines(worker["worktree_path"], "rev-parse", "HEAD")[0]
+        except (GitError, IndexError, KeyError) as exc:
+            die(f"cannot read the worker head to validate the gate: {exc}", 10)
+        if branch != worker["branch"]:
+            die(
+                f"worktree is on {branch}, expected {worker['branch']}; the gate cannot apply",
+                10,
+            )
+        if gate.get("head") != head:
+            die(
+                f"gate passed for {gate.get('head')}, but the worktree is at {head}; "
+                f"re-run `gate --session {worker['session_id']}`",
+                10,
+            )
     worker.update(
         state=state,
         subagent_status=args.status,
@@ -975,6 +1019,8 @@ def cmd_followup(args) -> None:
         die(f"session {worker['session_id']} is {worker['state']}; it cannot take a follow-up", 3)
     worker.setdefault("followups", []).append({"at": now(), "message": args.message})
     worker["state"] = WORKING
+    # A follow-up means new work: the previous gate no longer describes the head.
+    worker["gate"] = None
     save_ledger(ledger)
     print(
         json.dumps(
@@ -1043,7 +1089,22 @@ def cmd_close(args) -> None:
             )
         )
         raise SystemExit(13)
-    worker.update(state=CLOSED, closed_at=now(), cleanup=cleanup)
+    review_cleanup = remove_review_worktree(worker)
+    if review_cleanup.get("error"):
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "worker": worker,
+                    "review_cleanup": review_cleanup,
+                    "note": "review worktree removal failed; the slot stays reserved. Resolve "
+                    "it and re-run close --confirmed.",
+                },
+                indent=2,
+            )
+        )
+        raise SystemExit(13)
+    worker.update(state=CLOSED, closed_at=now(), cleanup=cleanup, review_cleanup=review_cleanup)
     save_ledger(ledger)
     print(
         json.dumps(
@@ -1051,6 +1112,7 @@ def cmd_close(args) -> None:
                 "ok": True,
                 "worker": worker,
                 "cleanup": cleanup,
+                "review_cleanup": review_cleanup,
                 "note": "remote branches are left in place; delete them yourself once the PR "
                 "is merged or abandoned. The child session remains in session history.",
             },
@@ -1098,13 +1160,48 @@ def prepare_review_worktree(worker: dict) -> Path:
 
 
 def cmd_gate(args) -> None:
-    ledger = load_ledger()
-    worker = worker_by_session(ledger, args.session)
-    if worker["state"] in {CLOSED, LAUNCH_FAILED}:
-        die(f"session {worker['session_id']} is {worker['state']}; it cannot be gated", 3)
-    if not Path(worker["worktree_path"]).is_dir():
-        die(f"worktree {worker['worktree_path']} is missing", 4)
+    with ledger_lock():
+        ledger = load_ledger()
+        worker = worker_by_session(ledger, args.session)
+        if worker["state"] in {CLOSED, LAUNCH_FAILED}:
+            die(f"session {worker['session_id']} is {worker['state']}; it cannot be gated", 3)
+        if not Path(worker["worktree_path"]).is_dir():
+            die(f"worktree {worker['worktree_path']} is missing", 4)
+        # Clear any previous pass first: if this run dies midway, the old pass
+        # must not survive in the ledger. The generation lets the final save
+        # detect a followup or close that happened while the gate ran.
+        generation = (worker.get("gate_generation") or 0) + 1
+        worker["gate_generation"] = generation
+        worker["gate"] = {
+            "ok": False,
+            "state": "running",
+            "generation": generation,
+            "at": now(),
+        }
+        save_ledger(ledger)
 
+    try:
+        current_branch = git_lines(worker["worktree_path"], "rev-parse", "--abbrev-ref", "HEAD")[0]
+        head = git_lines(worker["repo_dir"], "rev-parse", f"refs/heads/{worker['branch']}")[0]
+    except (GitError, IndexError, KeyError):
+        current_branch, head = "", None
+    if head is None or current_branch != worker["branch"]:
+        with ledger_lock():
+            ledger = load_ledger()
+            worker = worker_by_session(ledger, args.session)
+            worker["gate"] = {
+                "ok": False,
+                "head": head,
+                "at": now(),
+                "error": f"worktree is on {current_branch or 'unknown'}, expected "
+                f"{worker['branch']}; refusing to gate",
+            }
+            save_ledger(ledger)
+        die(
+            f"cannot gate: worktree is on {current_branch or 'unknown'}, expected "
+            f"{worker['branch']}",
+            10,
+        )
     review = prepare_review_worktree(worker)
     interpreter = worker_interpreter(worker)
     results = []
@@ -1126,8 +1223,25 @@ def cmd_gate(args) -> None:
     with ledger_lock():
         ledger = load_ledger()
         worker = worker_by_session(ledger, args.session)
+        current = worker.get("gate") or {}
+        if worker["state"] == CLOSED or current.get("generation") != generation:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "issue": worker["issue"],
+                        "gate": current,
+                        "note": "the worker changed while the gate ran; result discarded. "
+                        "Re-run gate.",
+                    },
+                    indent=2,
+                )
+            )
+            raise SystemExit(10)
         worker["gate"] = {
             "ok": ok,
+            "head": head,
+            "generation": generation,
             "at": now(),
             "review_worktree": str(review),
             "results": results,
@@ -1144,12 +1258,19 @@ def cmd_qa(args) -> None:
     if worker["state"] in {CLOSED, LAUNCH_FAILED}:
         die(f"session {worker['session_id']} is {worker['state']}; it cannot be reviewed", 3)
 
-    if args.body:
+    body_path = args.body or worker.get("body_path")
+    if body_path:
         try:
-            body = Path(args.body).read_text(encoding="utf-8")
+            body = Path(body_path).read_text(encoding="utf-8")
         except OSError as exc:
-            die(f"cannot read --body {args.body}: {exc}", 2)
+            die(f"cannot read issue body {body_path}: {exc}", 2)
         labels = [label for label in (args.labels or "").split(",") if label.strip()]
+    elif worker.get("source") == "linear":
+        die(
+            f"linear worker {worker['issue']} has no saved issue body; pass --body with the "
+            "text read from Linear",
+            2,
+        )
     else:
         issue_api = f"repos/{worker['repo']}/issues/{worker['issue']}"
         body_proc = run(["gh", "api", issue_api, "--jq", ".body"])

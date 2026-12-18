@@ -22,7 +22,7 @@ Review worktrees live under `<worktree root>/review` (override with
 | Review the changes | `git/changes`, `git/diff` | `gh pr diff`, or `git diff <base>...HEAD` in the worktree |
 | Follow-up | `devin_session_interact action=message` | `subagent` again with the child's `sessionID` |
 | Clean up | `terminate` / `DELETE` | `git worktree remove --force`, then drop the ledger slot |
-| Quota pre-check | `/api/quota/status` | none; the cap of 4 is local and reviewed |
+| Quota pre-check | `/api/quota/status` | none; the cap of 3 is local and reviewed |
 | Shared-sandbox fallback | one sandbox, many worktrees | not needed; worktrees are the isolation model |
 
 ## Why worktrees
