@@ -89,9 +89,6 @@ jobs:
       pull-requests: write
       issues: write
     env:
-      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-      GITHUB_TOKEN: ${{ github.token }}
-      GH_TOKEN: ${{ github.token }}
       MODEL: opencode/deepseek-v4.1-flash-free
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
       # `edit` covers edit/write/apply_patch/multiedit. `bash` stays allowed
@@ -105,11 +102,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          # Review the PR head itself: the default is the merge commit (shallow,
+          # no base to diff against) for pull_request, and the default branch
+          # for issue_comment.
+          ref: refs/pull/${{ github.event.pull_request.number || github.event.issue.number }}/head
+          fetch-depth: 0
           persist-credentials: true
 
       # OpenCode V2 removed the `github` subcommand that the old composite
       # action (anomalyco/opencode/github@github-v1.2.19) invoked as
       # `opencode github run`, so install the CLI and call `opencode run`.
+      # No secrets are exposed to this step: the installer is unpinned.
       - name: Install OpenCode
         run: |
           curl -fsSL https://opencode.ai/install | bash
@@ -117,8 +120,11 @@ jobs:
 
       - name: Run OpenCode review
         env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          NO_COLOR: "1"
           PROMPT: |
-            Review this pull request as an advisory reviewer: report findings only —
+            Review pull request #${{ github.event.pull_request.number || github.event.issue.number }} in ${{ github.repository }} as an advisory reviewer: report findings only —
             do not edit code, push commits, or submit formal approvals.
             Read AGENTS.md first and check the change against this repository's rules:
             - Python 3.12+, async everywhere (asyncpg, httpx); flag blocking calls in async paths.
@@ -134,7 +140,7 @@ jobs:
             Then check for code quality issues and potential bugs.
             Cite file paths for each finding, ordered by severity. If nothing needs attention, say so briefly.
 
-            Work from the diff and targeted file reads only. Do not run the full test
+            Work from the diff (`gh pr diff $PR_NUMBER`) and targeted file reads only. Do not run the full test
             suite, typecheck, or lint: CI already gates those. If a test is needed to
             reason about a change, run only that file: `pytest tests/<file> -q`.
         run: |
@@ -142,8 +148,10 @@ jobs:
           opencode run --model "$MODEL" --auto --archived "$PROMPT" 2>&1 | tee review.md
 
       - name: Post review comment
-        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -s review.md ]; then
-            gh pr comment "$PR_NUMBER" --body-file review.md
+          sed -r 's/\x1B\[[0-9;]*[mK]//g' review.md > review-clean.md
+          if [ -s review-clean.md ]; then
+            gh pr comment "$PR_NUMBER" --body-file review-clean.md
           fi

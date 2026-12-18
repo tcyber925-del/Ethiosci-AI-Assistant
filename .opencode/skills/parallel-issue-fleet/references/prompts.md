@@ -99,7 +99,8 @@ Check:
 2. Does it touch only the files the issue scoped?
 3. Do the tests actually exercise the change, and do the reported results match the diff?
 4. Run the repository's full gate against the worker's head in a separate review worktree:
-   pytest tests/ -v -k "not slow"; ruff check .; mypy src/; pre-commit run --all-files.
+   pytest tests/ -v -k "not slow"; ruff check .; mypy src/;
+   pre-commit run --files <changed files> (never --all-files: it rewrites unrelated files).
    Compare with the worker's report.
 5. Are there secrets, credentials, or debug artifacts in the diff?
 6. Does it conflict with any other in-flight worker's files?

@@ -26,7 +26,7 @@ Every command prints JSON; read it rather than the exit code alone.
 - [ ] `record --repo <owner/name> --issue <n> --session <returned id>`
 - [ ] On a failed call: `launch-failed --repo <owner/name> --issue <n> --reason "<error>"`
 
-Repeat until the wave is dispatched or the cap of 4 is reached. Do not dispatch
+Repeat until the wave is dispatched or the cap of 3 is reached. Do not dispatch
 a duplicate issue or branch; the script refuses both.
 
 ## 3. Verify isolation
