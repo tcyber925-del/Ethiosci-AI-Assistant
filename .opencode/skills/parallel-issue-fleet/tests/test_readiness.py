@@ -192,6 +192,40 @@ def test_label_does_not_override_a_malformed_triage_block():
     assert json.loads(proc.stdout)["ready"] is False
 
 
+def test_ready_for_human_label_is_refused():
+    """This repo marks human-only work with ready-for-human; an agent must not take it."""
+    body = "## Acceptance criteria\n- Something a person should do.\n"
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "readiness", "--labels", "ready-for-human"],
+        input=body,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert proc.returncode == 1, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["ready"] is False
+    assert "ready-for-human" in out["reason"]
+
+
+def test_generic_criteria_are_marked_weak():
+    """Boilerplate checklists pass the gate but must be flagged for review."""
+    body = (
+        "## Acceptance Criteria\n"
+        "- [ ] Feature works as described\n"
+        "- [ ] Tests pass\n"
+        "- [ ] The export writes a valid PNG header.\n"
+    )
+    proc = run_gate(body)
+
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["ready"] is True
+    assert len(out["weak"]) == 2
+    assert "generic" in out["reason"]
+
+
 def test_written_criteria_stop_at_prose():
     """Prose after the list is not swallowed as criteria."""
     body = (

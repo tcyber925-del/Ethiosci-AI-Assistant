@@ -82,35 +82,42 @@ jobs:
     concurrency:
       group: opencode-review-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: true
-    # No `id-token: write`: the action must not mint an App token.
-    # `contents: read` blocks pushes. `pull-requests: write` is required even
-    # though the action posts via issues.createComment: commenting on a PR
-    # thread needs it. `issues: write` covers that POST.
+    # `contents: read` blocks pushes. `pull-requests: write` and `issues: write`
+    # let `gh pr comment` post the review (PR comments use the issues API).
     permissions:
       contents: read
       pull-requests: write
       issues: write
+    env:
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+      MODEL: opencode/deepseek-v4.1-flash-free
+      PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+      # `edit` covers edit/write/apply_patch/multiedit. `bash` stays allowed
+      # because the review needs `git diff`; `contents: read` makes any
+      # dirty-tree push fail harmlessly instead of landing on the branch.
+      OPENCODE_CONFIG_CONTENT: |
+        {"permission": {"edit": "deny"}}
     steps:
-      # Credentials must persist: with `use_github_token` the action skips its
-      # own configureGit, so its `git fetch origin <branch>` needs them.
+      # Credentials must persist: the review reads the PR branch and `gh` posts
+      # with the same token.
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           persist-credentials: true
+
+      # OpenCode V2 removed the `github` subcommand that the old composite
+      # action (anomalyco/opencode/github@github-v1.2.19) invoked as
+      # `opencode github run`, so install the CLI and call `opencode run`.
+      - name: Install OpenCode
+        run: |
+          curl -fsSL https://opencode.ai/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+
       - name: Run OpenCode review
-        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a # github-v1.2.19
         env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          GITHUB_TOKEN: ${{ github.token }}
-          # `edit` covers edit/write/apply_patch/multiedit. `bash` stays allowed
-          # because the review needs `git diff`; `contents: read` makes any
-          # dirty-tree push fail harmlessly instead of landing on the branch.
-          OPENCODE_CONFIG_CONTENT: |
-            {"permission": {"edit": "deny"}}
-        with:
-          use_github_token: true
-          model: opencode/deepseek-v4.1-flash-free
-          prompt: |
+          PROMPT: |
             Review this pull request as an advisory reviewer: report findings only —
             do not edit code, push commits, or submit formal approvals.
             Read AGENTS.md first and check the change against this repository's rules:
@@ -130,3 +137,13 @@ jobs:
             Work from the diff and targeted file reads only. Do not run the full test
             suite, typecheck, or lint: CI already gates those. If a test is needed to
             reason about a change, run only that file: `pytest tests/<file> -q`.
+        run: |
+          set -o pipefail
+          opencode run --model "$MODEL" --auto --archived "$PROMPT" 2>&1 | tee review.md
+
+      - name: Post review comment
+        if: always()
+        run: |
+          if [ -s review.md ]; then
+            gh pr comment "$PR_NUMBER" --body-file review.md
+          fi

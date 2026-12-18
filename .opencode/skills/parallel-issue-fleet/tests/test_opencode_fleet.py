@@ -101,15 +101,15 @@ def test_brief_refuses_duplicate_issue_and_branch(tmp_path):
     assert same_branch.returncode == 9, same_branch.stdout
 
 
-def test_worker_cap_is_four(tmp_path):
+def test_worker_cap_is_three(tmp_path):
     repo = make_repo(tmp_path)
-    for n in range(1, 5):
+    for n in range(1, 4):
         proc = brief(repo, str(n), f"task-{n}")
         assert proc.returncode == 0, proc.stderr
 
-    fifth = brief(repo, "5", "task-5")
-    assert fifth.returncode == 7, fifth.stdout
-    assert "cap reached" in json.loads(fifth.stderr)["error"]
+    fourth = brief(repo, "4", "task-4")
+    assert fourth.returncode == 7, fourth.stdout
+    assert "cap reached" in json.loads(fourth.stderr)["error"]
 
 
 def test_record_binds_session_and_close_frees_slot(tmp_path):
@@ -206,6 +206,63 @@ def test_verify_isolation_flags_branch_drift(tmp_path):
     proc = run_fleet(repo, "verify-isolation")
     assert proc.returncode == 11
     assert any("expected issue/101-parsing" in p for p in out_of(proc)["problems"])
+
+
+def test_gate_must_pass_before_finished(tmp_path):
+    repo = make_repo(tmp_path)
+    brief(repo, "101", "parsing")
+    record(repo, "101", "ses_abc")
+    pr = "https://github.com/owner/name/pull/1"
+
+    blocked = run_fleet(repo, "update", "--session", "ses_abc", "--status", "finished", "--pr", pr)
+    assert blocked.returncode == 10
+
+    failed = run_fleet(
+        repo, "gate", "--session", "ses_abc",
+        env_extra={"FLEET_GATE_COMMANDS": json.dumps([["false"]])},
+    )
+    assert failed.returncode == 10
+    assert out_of(failed)["gate"]["ok"] is False
+
+    passed = run_fleet(
+        repo, "gate", "--session", "ses_abc",
+        env_extra={"FLEET_GATE_COMMANDS": json.dumps([["true"]])},
+    )
+    assert passed.returncode == 0, passed.stderr
+
+    updated = run_fleet(repo, "update", "--session", "ses_abc", "--status", "finished", "--pr", pr)
+    assert updated.returncode == 0, updated.stderr
+    assert out_of(updated)["worker"]["state"] == "review_ready"
+
+
+def test_qa_prints_independent_review_call(tmp_path):
+    repo = make_repo(tmp_path)
+    brief(repo, "101", "parsing")
+    record(repo, "101", "ses_abc")
+    body = tmp_path / "issue.md"
+    body.write_text("## Acceptance criteria\n- First.\n")
+
+    proc = run_fleet(repo, "qa", "--session", "ses_abc", "--body", str(body))
+    assert proc.returncode == 0, proc.stderr
+    out = out_of(proc)
+    assert out["tool_call"]["tool"] == "subagent"
+    prompt = out["tool_call"]["args"]["prompt"]
+    assert "independent QA" in prompt
+    assert "- [ ] First." in prompt
+    assert out["qa"]["source"] == "written"
+
+
+def test_qa_refuses_ready_for_human(tmp_path):
+    repo = make_repo(tmp_path)
+    brief(repo, "101", "parsing")
+    record(repo, "101", "ses_abc")
+    body = tmp_path / "issue.md"
+    body.write_text("## Acceptance criteria\n- First.\n")
+
+    proc = run_fleet(
+        repo, "qa", "--session", "ses_abc", "--body", str(body), "--labels", "ready-for-human"
+    )
+    assert proc.returncode == 1
 
 
 def test_readiness_label_and_stdin(tmp_path):

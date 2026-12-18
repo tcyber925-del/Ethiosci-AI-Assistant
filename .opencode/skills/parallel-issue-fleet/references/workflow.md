@@ -40,10 +40,10 @@ a duplicate issue or branch; the script refuses both.
 
 - [ ] Wait for each `<background-result>`; never poll.
 - [ ] `update --session <id> --status <reported> [--status-detail <detail>] [--pr <url>]`
+- [ ] `gate --session <id>` and confirm exit 0; `update --status finished` is refused otherwise.
 - [ ] `diff --session <id>` and review against the issue's criteria.
-- [ ] Run this repository's gate yourself in a separate review worktree:
-      `pytest tests/ -v -k "not slow"`, `ruff check .`, `mypy src/`,
-      `pre-commit run --all-files`.
+- [ ] `qa --session <id>`, dispatch the printed reviewer call, and compare its verdict
+      with your own.
 - [ ] Compare the gate with the worker's report; state which readiness source
       the review used.
 - [ ] Send findings with `followup --session <id> --message "..."`, then make

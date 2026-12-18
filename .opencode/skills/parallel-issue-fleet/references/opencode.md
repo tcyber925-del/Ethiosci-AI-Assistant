@@ -7,7 +7,9 @@ worktrees.
 
 Run commands from the skill directory (`.opencode/skills/parallel-issue-fleet/`).
 The ledger is `.fleet/ledger.json` (override with `FLEET_LEDGER`). Worktrees
-default to `/tmp/opencode/fleet-worktrees` (override with `FLEET_WORKTREE_ROOT`).
+default to `<repo>/.worktrees/fleet` (override with `FLEET_WORKTREE_ROOT`).
+Review worktrees live under `<worktree root>/review` (override with
+`FLEET_REVIEW_ROOT`).
 
 ## Capability mapping
 
@@ -46,25 +48,41 @@ PYTHONPATH=<worktree> python -c "import src; print(src.__file__)"
 ```
 
 and that the printed path is under the worktree. `PYTHONPATH` precedes
-site-packages, so the worktree wins. If a worker hits missing dependencies,
-create a per-worktree environment (`uv venv && uv pip install -e ".[dev]"`)
-instead.
+site-packages, so the worktree wins **only when the command runs from inside the
+worktree**: `sys.path[0]` is the current directory and comes first. The brief
+therefore requires `cd` before the check and before every command. If a worker
+hits missing dependencies, create a per-worktree environment inside the
+worktree (`uv venv .venv && uv pip install -e ".[dev]"`) — never install into
+`/tmp`, which has a quota.
 
 ## This repository's gate
 
-Workers and reviewers run, from the worktree:
+Workers run, from the worktree:
 
 ```bash
 pytest tests/ -v -k "not slow"
 ruff check .
 mypy src/
-pre-commit run --all-files   # when hooks are installed
+pre-commit run --files <changed files>   # never --all-files: repo formatting debt
 ```
 
 `python -m src.main` needs Ollama, so chat/lesson-plan tests are `slow` and
 excluded. Tests use in-memory SQLite (`tests/conftest.py`), so parallel workers
 do not share database state; a worker that deliberately runs Postgres-backed
 tests should use its own schema.
+
+## Gate and independent QA
+
+`gate --session <id>` is the coordinator's enforcement point: it creates a
+detached review worktree at the worker's head, runs the gate commands there,
+records the result in the ledger, and exits 10 on failure. `update --status
+finished` is refused until `gate.ok` is true. Override the commands with
+`FLEET_GATE_COMMANDS` (a JSON list of argv lists) when testing.
+
+`qa --session <id>` prints a `subagent` call for an independent reviewer. It
+re-runs the readiness gate (reading the issue with `gh` unless `--body` is
+given) and embeds the criteria and their source in the review prompt. Record
+its verdict in your review report; it is not enforced by the script.
 
 ## Status mapping
 
@@ -92,7 +110,8 @@ Everything after dispatch is identical, and the PR is still on GitHub.
 
 ## What is not verified here
 
-A live worker dispatch through `subagent` has not been exercised end to end.
-The readiness gate, ledger, worktree creation, cap, and isolation checks are
-covered by the test suite; treat the first live wave as a dry run and read
+The canary wave (one worker, issue #122) completed the whole loop live:
+worktree, subagent dispatch, PR, isolation check. The `gate` command is covered
+by tests with injected commands, but a full real gate run and a multi-worker
+wave are still untested. Treat the next wave as a dry run and read
 `verify-isolation` before trusting it.
