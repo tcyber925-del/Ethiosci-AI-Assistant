@@ -58,6 +58,37 @@ def run_gate(body: str):
     )
 
 
+def test_incomplete_markers_do_not_fall_back_to_label():
+    """A lone start marker is malformed, not absent: no label fallback."""
+    body = "<!-- openhands-ai-triage:start -->\n## Triage\n"
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "readiness", "--labels", "ready-for-agent"],
+        input=body,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert proc.returncode == 1, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["ready"] is False
+    assert out["source"] == "triage"
+
+
+def test_reversed_markers_fail_cleanly():
+    """END before START is a malformed block, not a crash."""
+    body = (
+        "<!-- openhands-ai-triage:end -->\nprose\n"
+        "<!-- openhands-ai-triage:start -->\n"
+    )
+    proc = run_gate(body)
+
+    assert proc.returncode == 1, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["ready"] is False
+    assert out["source"] == "triage"
+
+
 def test_legacy_block_is_ready():
     """Real legacy output: bold heading, numbered list, no triage-complete marker."""
     proc = run_gate(READY_LEGACY)

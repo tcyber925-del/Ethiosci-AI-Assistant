@@ -35,6 +35,9 @@ Environment:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
+import functools
 import json
 import os
 import re
@@ -78,9 +81,29 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+GIT_REPO_ENV = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR",
+)
+
+
 def run(cmd: list[str], cwd: str | Path | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True,
-                          check=False)
+    env = None
+    if cmd and Path(cmd[0]).name == "git":
+        # An inherited GIT_DIR/GIT_WORK_TREE overrides `git -C <path>` and would
+        # make a cross-worktree check inspect the wrong repository.
+        env = {key: value for key, value in os.environ.items() if key not in GIT_REPO_ENV}
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
 
 
 # ---------------------------------------------------------------- readiness
@@ -152,13 +175,22 @@ def written_criteria(body: str) -> list[str]:
 
 
 def triage_block(body: str) -> str | None:
-    """Return the text between the triage markers, or None when there is no block."""
-    if TRIAGE_START not in body or TRIAGE_END not in body:
+    """Return the triage block text, or None when there is no marker at all.
+
+    An incomplete or reversed marker pair returns an empty string: the block is
+    malformed, not absent, so readiness must not fall back to written criteria
+    or a label.
+    """
+    has_start = TRIAGE_START in body
+    has_end = TRIAGE_END in body
+    if not has_start and not has_end:
         return None
+    if not (has_start and has_end):
+        return ""
     start = body.index(TRIAGE_START) + len(TRIAGE_START)
+    if TRIAGE_END not in body[start:]:
+        return ""
     end = body.index(TRIAGE_END, start)
-    if end < start:
-        return None
     return body[start:end]
 
 
@@ -239,6 +271,35 @@ def save_ledger(ledger: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(ledger, indent=2) + "\n")
     tmp.replace(path)
+
+
+@contextlib.contextmanager
+def ledger_lock():
+    """Serialize the whole load/check/mutate/save transaction across processes.
+
+    Atomic replacement alone does not prevent lost updates: two commands can
+    load the same snapshot and the later save overwrites the earlier one.
+    """
+    path = ledger_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+    with open(lock_path, "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def locked(func):
+    """Hold the ledger lock for the whole command."""
+
+    @functools.wraps(func)
+    def wrapper(args):
+        with ledger_lock():
+            return func(args)
+
+    return wrapper
 
 
 def occupies_slot(worker: dict) -> bool:
@@ -435,6 +496,7 @@ def classify(status: str | None, detail: str | None, pr_url: str | None) -> str:
 # ---------------------------------------------------------------- commands
 
 
+@locked
 def cmd_brief(args) -> None:
     ledger = load_ledger()
     issue = issue_key(args.issue)
@@ -527,6 +589,7 @@ def cmd_brief(args) -> None:
     )
 
 
+@locked
 def cmd_record(args) -> None:
     ledger = load_ledger()
     session_id = normalize_session(args.session)
@@ -540,15 +603,31 @@ def cmd_record(args) -> None:
     print(json.dumps({"ok": True, "worker": worker}, indent=2))
 
 
+@locked
 def cmd_launch_failed(args) -> None:
     ledger = load_ledger()
     worker = pending_worker(ledger, args.repo, issue_key(args.issue))
     cleanup = remove_worktree(worker)
+    if cleanup.get("error"):
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "worker": worker,
+                    "cleanup": cleanup,
+                    "note": "worktree removal failed; the slot stays reserved. Resolve it and "
+                    "re-run launch-failed.",
+                },
+                indent=2,
+            )
+        )
+        raise SystemExit(13)
     worker.update(state=LAUNCH_FAILED, detail=args.reason, updated_at=now())
     save_ledger(ledger)
     print(json.dumps({"ok": True, "worker": worker, "cleanup": cleanup}, indent=2))
 
 
+@locked
 def cmd_update(args) -> None:
     ledger = load_ledger()
     worker = worker_by_session(ledger, args.session)
@@ -655,8 +734,15 @@ def pr_facts(pr_url: str) -> dict:
     return json.loads(proc.stdout)
 
 
+class GitError(RuntimeError):
+    """A git command that had to succeed did not."""
+
+
 def git_lines(repo_dir: str, *args: str) -> list[str]:
     proc = run(["git", "-C", repo_dir, *args])
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip()
+        raise GitError(f"git {' '.join(args)} exited {proc.returncode}: {detail}")
     return [line for line in proc.stdout.splitlines() if line.strip()]
 
 
@@ -714,19 +800,23 @@ def isolation_report(ledger: dict) -> dict:
             rows.append(row)
             continue
 
-        head = git_lines(worktree, "rev-parse", "--abbrev-ref", "HEAD")
-        head_branch = head[0] if head else ""
+        head_branch = ""
+        changed = False
+        try:
+            head = git_lines(worktree, "rev-parse", "--abbrev-ref", "HEAD")
+            head_branch = head[0] if head else ""
+            base_ref = worker.get("base_ref") or worker["base"]
+            committed = git_lines(worktree, "rev-list", "--count", f"{base_ref}..HEAD")
+            dirty = git_lines(worktree, "status", "--porcelain")
+            changed = bool((committed and committed[0] != "0") or dirty)
+            base_repo_leaks.extend(base_checkout_leaks(worker))
+        except GitError as exc:
+            problems.append(f"{label}: {exc}")
         if head_branch != worker["branch"]:
             problems.append(f"{label}: worktree head is {head_branch}, expected {worker['branch']}")
-        base_ref = worker.get("base_ref") or worker["base"]
-        committed = git_lines(worktree, "rev-list", "--count", f"{base_ref}..HEAD")
-        dirty = git_lines(worktree, "status", "--porcelain")
-        changed = bool((committed and committed[0] != "0") or dirty)
         row["changed"] = changed
         if not changed:
             untouched.append(label)
-
-        base_repo_leaks.extend(base_checkout_leaks(worker))
 
         pr_url = worker.get("pr_url")
         if pr_url:
@@ -780,6 +870,7 @@ def cmd_verify_isolation(args) -> None:
         raise SystemExit(11)
 
 
+@locked
 def cmd_followup(args) -> None:
     ledger = load_ledger()
     worker = worker_by_session(ledger, args.session)
@@ -808,10 +899,11 @@ def cmd_followup(args) -> None:
     )
 
 
+@locked
 def cmd_close(args) -> None:
     ledger = load_ledger()
     worker = worker_by_session(ledger, args.session)
-    if worker["state"] not in TERMINAL and not (args.force or args.confirmed):
+    if worker["state"] not in TERMINAL and not args.force:
         die(
             f"session {worker['session_id']} is {worker['state']}; "
             "close only finished, failed, or suspended workers, or pass --force",
@@ -840,6 +932,20 @@ def cmd_close(args) -> None:
         )
         return
     cleanup = remove_worktree(worker)
+    if cleanup.get("error"):
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "worker": worker,
+                    "cleanup": cleanup,
+                    "note": "worktree removal failed; the slot stays reserved. Resolve it and "
+                    "re-run close --confirmed.",
+                },
+                indent=2,
+            )
+        )
+        raise SystemExit(13)
     worker.update(state=CLOSED, closed_at=now(), cleanup=cleanup)
     save_ledger(ledger)
     print(

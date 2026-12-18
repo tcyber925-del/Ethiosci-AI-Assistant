@@ -20,10 +20,12 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
-def run_fleet(repo: Path, *args: str, ledger: Path | None = None, root: Path | None = None):
+def run_fleet(repo: Path, *args: str, ledger: Path | None = None, root: Path | None = None,
+              env_extra: dict | None = None):
     env = os.environ.copy()
     env["FLEET_LEDGER"] = str(ledger or repo / ".fleet" / "ledger.json")
     env["FLEET_WORKTREE_ROOT"] = str(root or repo.parent / "fleet-worktrees")
+    env.update(env_extra or {})
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
         cwd=str(repo),
@@ -122,10 +124,38 @@ def test_record_binds_session_and_close_frees_slot(tmp_path):
     assert status["live"] == 1
     assert status["workers"][0]["session_id"] == "ses_abc"
 
-    closed = run_fleet(repo, "close", "--session", "ses_abc", "--confirmed")
+    closed = run_fleet(repo, "close", "--session", "ses_abc", "--force", "--confirmed")
     assert closed.returncode == 0, closed.stderr
     assert not worktree.exists()
     assert out_of(run_fleet(repo, "status"))["live"] == 0
+
+
+def test_close_requires_force_for_a_working_worker(tmp_path):
+    repo = make_repo(tmp_path)
+    brief(repo, "101", "parsing")
+    record(repo, "101", "ses_abc")
+
+    refused = run_fleet(repo, "close", "--session", "ses_abc", "--confirmed")
+    assert refused.returncode == 12
+    assert out_of(run_fleet(repo, "status"))["live"] == 1
+
+
+def test_close_keeps_slot_when_worktree_removal_fails(tmp_path):
+    repo = make_repo(tmp_path)
+    brief(repo, "101", "parsing")
+    record(repo, "101", "ses_abc")
+    worktree = Path(out_of(run_fleet(repo, "status"))["workers"][0]["worktree_path"])
+    git(repo, "worktree", "lock", str(worktree))
+
+    failed = run_fleet(repo, "close", "--session", "ses_abc", "--force", "--confirmed")
+    assert failed.returncode == 13
+    assert worktree.exists()
+    assert out_of(run_fleet(repo, "status"))["live"] == 1
+
+    git(repo, "worktree", "unlock", str(worktree))
+    retried = run_fleet(repo, "close", "--session", "ses_abc", "--force", "--confirmed")
+    assert retried.returncode == 0, retried.stderr
+    assert not worktree.exists()
 
 
 def test_verify_isolation_detects_base_checkout_leak(tmp_path):
@@ -146,6 +176,23 @@ def test_verify_isolation_detects_base_checkout_leak(tmp_path):
     report = out_of(dirty)
     assert report["isolated"] is False
     assert report["base_repo_leaks"]
+
+
+def test_verify_isolation_ignores_inherited_git_dir(tmp_path):
+    """GIT_DIR/GIT_WORK_TREE must not redirect checks of the base checkout."""
+    repo = make_repo(tmp_path)
+    brief(repo, "101", "parsing")
+    record(repo, "101", "ses_abc")
+    worktree = Path(out_of(run_fleet(repo, "status"))["workers"][0]["worktree_path"])
+    (worktree / "change.txt").write_text("worker change\n")
+    (repo / "leak.txt").write_text("leaked\n")
+
+    proc = run_fleet(
+        repo, "verify-isolation",
+        env_extra={"GIT_DIR": str(worktree / ".git"), "GIT_WORK_TREE": str(worktree)},
+    )
+    assert proc.returncode == 11
+    assert out_of(proc)["base_repo_leaks"]
 
 
 def test_verify_isolation_flags_branch_drift(tmp_path):

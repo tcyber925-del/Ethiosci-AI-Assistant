@@ -50,8 +50,8 @@ Gate every issue before dispatch:
 
 ```bash
 gh api "repos/$REPO/issues/$N" -q .body > .fleet/issue-$N.md
-gh api "repos/$REPO/issues/$N" -q '[.labels[].name] | join(",")'  # labels
-python3 scripts/opencode_fleet.py readiness --body .fleet/issue-$N.md --labels ready-for-agent
+LABELS=$(gh api "repos/$REPO/issues/$N" -q '[.labels[].name] | join(",")')
+python3 scripts/opencode_fleet.py readiness --body .fleet/issue-$N.md --labels "$LABELS"
 ```
 
 Exit 0 means dispatchable. `source` says why:
