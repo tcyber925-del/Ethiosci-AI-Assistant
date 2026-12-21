@@ -55,6 +55,7 @@ async def chat_voice(
     topic: Optional[str] = Form(None),
     language: str = Form("am"),
     model: Optional[str] = Form(None),
+    socratic_mode: Optional[bool] = Form(None),
     stream: bool = Form(False),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
@@ -84,6 +85,7 @@ async def chat_voice(
             "topic": topic or "",
             "grade_level": grade_level or "",
             "model": model or "",
+            "socratic_mode": socratic_mode,
             "workspace_id": workspace_id or "",
         },
     )
@@ -182,6 +184,7 @@ async def chat_voice_turn(
     topic: Optional[str] = Form(None),
     language: Optional[str] = Form(None),
     model: Optional[str] = Form(None),
+    socratic_mode: Optional[bool] = Form(None),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
@@ -211,6 +214,7 @@ async def chat_voice_turn(
             "topic": topic or "",
             "grade_level": grade_level or "",
             "model": model or "",
+            "socratic_mode": socratic_mode,
         },
     )
 
@@ -318,9 +322,7 @@ async def chat_tts(
     if not request.text.strip():
         raise HTTPException(status_code=400, detail="Text is empty")
 
-    result = await _speech_registry.synthesize(
-        request.text, language=request.language.value
-    )
+    result = await _speech_registry.synthesize(request.text, language=request.language.value)
     return Response(
         content=result.audio_bytes,
         media_type=f"audio/{result.format}",

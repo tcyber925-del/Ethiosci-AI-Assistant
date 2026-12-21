@@ -71,7 +71,7 @@ class MobileVoiceAdapter(BaseVoiceAdapter[tuple[bytes, dict], dict]):
             metadata={
                 "topic": meta.get("topic", ""),
                 "grade_level": meta.get("grade_level", ""),
-                "socratic_mode": meta.get("socratic_mode", False),
+                "socratic_mode": meta.get("socratic_mode"),
                 "hint_level": meta.get("hint_level", 0),
                 "reveal_answer": meta.get("reveal_answer", False),
                 "audio_format": meta.get("audio_format", "wav"),

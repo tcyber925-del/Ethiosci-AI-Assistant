@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.agents.base import BaseAgent
 from src.llm.router import ModelRouter
 from src.rag.retriever import Retriever
+from src.schemas.conversation import SOCRATIC_FIRST_DEFAULT, resolve_socratic_mode
 
 logger = structlog.get_logger()
 
@@ -117,13 +118,14 @@ class TutorAgent(BaseAgent):
         language: str = "en",
         use_rag: bool = True,
         session: Optional[AsyncSession] = None,
-        socratic_mode: bool = False,
+        socratic_mode: bool = SOCRATIC_FIRST_DEFAULT,
         hint_level: int = 0,
         reveal_answer: bool = False,
         memory_context: str = "",
         learner_profile_block: str = "",
         messages: list[dict] | None = None,
     ) -> dict:
+        socratic_mode = resolve_socratic_mode(socratic_mode, reveal_answer=reveal_answer)
         context = ""
         sources = []
 

@@ -21,7 +21,7 @@ class WebVoiceAdapter(BaseVoiceAdapter[TutorRequest, TutorResponse]):
             "topic": gateway_input.topic or "",
             "grade_level": gateway_input.grade_level or "",
             "model": gateway_input.model or "",
-            "socratic_mode": gateway_input.socratic_mode or False,
+            "socratic_mode": gateway_input.socratic_mode,
             "hint_level": gateway_input.hint_level or 0,
             "reveal_answer": gateway_input.reveal_answer or False,
             "generate_diagram": gateway_input.generate_diagram,

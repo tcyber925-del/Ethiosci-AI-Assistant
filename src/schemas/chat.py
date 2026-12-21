@@ -16,7 +16,9 @@ class TutorRequest(SchemaModel):
     language: LanguageEnum = LanguageEnum.EN
     use_rag: bool = True
     model: Optional[str] = None
-    socratic_mode: bool = False
+    # None means "no preference" and resolves to Socratic-first tutoring; an
+    # explicit False selects direct explanation.
+    socratic_mode: Optional[bool] = None
     hint_level: int = 0
     reveal_answer: bool = False
     misconception_detected: bool = False

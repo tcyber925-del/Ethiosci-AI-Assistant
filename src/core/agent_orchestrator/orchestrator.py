@@ -14,6 +14,7 @@ from src.core.agent_orchestrator.models import (
     ReflectionVerdict,
 )
 from src.core.agent_orchestrator.registry import AgentRegistry
+from src.schemas.conversation import resolve_socratic_mode
 
 logger = structlog.get_logger()
 
@@ -128,6 +129,12 @@ class AgentOrchestrator:
                     language=context.get("language", "en"),
                     session=session,
                     use_rag=True,
+                    socratic_mode=resolve_socratic_mode(
+                        context.get("socratic_mode"),
+                        reveal_answer=context.get("reveal_answer", False),
+                    ),
+                    hint_level=context.get("hint_level", 0),
+                    reveal_answer=context.get("reveal_answer", False),
                 )
             if cap.name == "quiz_generation":
                 return await agent.generate(

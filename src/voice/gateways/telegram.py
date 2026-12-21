@@ -42,7 +42,7 @@ class TelegramTextAdapter(BaseVoiceAdapter[str, str]):
         return {
             "topic": self._ud.get("tutor_grade") or self._ud.get("grade_level"),
             "grade_level": self._ud.get("grade_level"),
-            "socratic_mode": self._ud.get("socratic_mode", False),
+            "socratic_mode": self._ud.get("socratic_mode"),
             "hint_level": self._ud.get("hint_level", 0),
             "reveal_answer": self._ud.get("reveal_answer", False),
         }
@@ -81,7 +81,7 @@ class TelegramVoiceAdapter(BaseVoiceAdapter[tuple[bytes, str], str]):
         return {
             "grade_level": self._ud.get("grade_level") or self._ud.get("tutor_grade"),
             "topic": self._ud.get("topic"),
-            "socratic_mode": self._ud.get("socratic_mode", False),
+            "socratic_mode": self._ud.get("socratic_mode"),
             "hint_level": self._ud.get("hint_level", 0),
             "reveal_answer": self._ud.get("reveal_answer", False),
             "stt_language": transcript_language,

@@ -43,7 +43,7 @@ from src.database.session import async_session_factory
 from src.graph.orchestrator import run_graph
 from src.llm.router import ModelRouter
 from src.redis_client import get_redis
-from src.schemas.conversation import ConversationRequest
+from src.schemas.conversation import ConversationRequest, resolve_socratic_mode
 from src.schemas.streaming import TokenChunk
 from src.telegram.formatter import format_for_telegram, sanitize_for_telegram, strip_markdown
 from src.telegram.i18n import t
@@ -71,6 +71,12 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 
 logger = structlog.get_logger()
 conversation_service = _ConversationService()
+
+
+def _effective_socratic_mode(context) -> bool:
+    """Socratic-first unless this user explicitly turned it off."""
+    user_data = getattr(context, "user_data", None) or {}
+    return resolve_socratic_mode(user_data.get("socratic_mode"))
 
 
 def _api_client(**kwargs):
@@ -154,6 +160,7 @@ async def _set_user_subject(telegram_id: int, subject: str):
 async def start(update: Update, context):
     await _try_register_user(update.effective_user.id)
     if "language" not in context.user_data:
+
         async def _load_lang():
             from sqlalchemy import select
 
@@ -179,9 +186,7 @@ async def start(update: Update, context):
             factory = async_session_factory()
             async with factory() as session:
                 result = await session.execute(
-                    select(User.subject).where(
-                        User.telegram_id == update.effective_user.id
-                    )
+                    select(User.subject).where(User.telegram_id == update.effective_user.id)
                 )
                 row = result.scalar_one_or_none()
                 if row:
@@ -189,7 +194,7 @@ async def start(update: Update, context):
 
         await _db_try(_load_subject)
         context.user_data.setdefault("subject", "biology")
-    socratic = context.user_data.get("socratic_mode", False)
+    socratic = _effective_socratic_mode(context)
     await update.message.reply_text(
         t("start.welcome", _lang(context)),
         reply_markup=main_menu_keyboard(socratic, language=_lang(context)),
@@ -536,9 +541,7 @@ async def handle_children_back(update: Update, context):
 async def help_command(update: Update, context):
     await update.message.reply_text(
         t("help.text", _lang(context)),
-        reply_markup=main_menu_keyboard(
-            context.user_data.get("socratic_mode", False), language=_lang(context)
-        ),
+        reply_markup=main_menu_keyboard(_effective_socratic_mode(context), language=_lang(context)),
     )
 
 
@@ -561,9 +564,7 @@ async def grade_command(update: Update, context):
             return
     await update.message.reply_text(
         t("grade.usage", _lang(context)),
-        reply_markup=main_menu_keyboard(
-            context.user_data.get("socratic_mode", False), language=_lang(context)
-        ),
+        reply_markup=main_menu_keyboard(_effective_socratic_mode(context), language=_lang(context)),
     )
 
 
@@ -613,7 +614,7 @@ async def reveal_command(update: Update, context):
         await update.message.reply_text(
             t("tutor.no_question", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
         return
@@ -688,13 +689,13 @@ async def reveal_command(update: Update, context):
         await update.message.reply_text(
             t("common.error", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
 
 
 async def socratic_command(update: Update, context):
-    current = context.user_data.get("socratic_mode", False)
+    current = _effective_socratic_mode(context)
     context.user_data["socratic_mode"] = not current
     await update.message.reply_text(
         t(
@@ -714,7 +715,7 @@ async def hint_command(update: Update, context):
         await update.message.reply_text(
             t("tutor.hint_revealed", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
         return
@@ -731,7 +732,7 @@ async def hint_command(update: Update, context):
         await update.message.reply_text(
             t("tutor.no_question", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
         return
@@ -758,7 +759,7 @@ async def hint_command(update: Update, context):
                 grade_level=context.user_data.get("grade_level"),
                 subject=context.user_data.get("subject"),
                 language=context.user_data.get("language", "en"),
-                socratic_mode=False,
+                socratic_mode=_effective_socratic_mode(context),
                 hint_level=hint_level,
                 reveal_answer=False,
                 memory_context=memory_context,
@@ -803,7 +804,7 @@ async def hint_command(update: Update, context):
         await update.message.reply_text(
             t("common.error", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
 
@@ -838,7 +839,7 @@ async def ask_command(update: Update, context):
                     "topic": context.user_data.get("tutor_grade")
                     or context.user_data.get("grade_level"),
                     "grade_level": context.user_data.get("grade_level"),
-                    "socratic_mode": context.user_data.get("socratic_mode", False),
+                    "socratic_mode": _effective_socratic_mode(context),
                     "hint_level": 0,
                     "reveal_answer": False,
                 },
@@ -868,7 +869,7 @@ async def ask_command(update: Update, context):
                 notifications = context.user_data.pop("last_notifications", None)
                 if notifications:
                     response += "\n\n" + "\n".join(notifications)
-            socratic = context.user_data.get("socratic_mode", False)
+            socratic = _effective_socratic_mode(context)
             reply_markup = (
                 hint_keyboard(0, False, language=_lang(context))
                 if socratic
@@ -882,14 +883,14 @@ async def ask_command(update: Update, context):
             await update.message.reply_text(
                 t("common.error", _lang(context)),
                 reply_markup=main_menu_keyboard(
-                    context.user_data.get("socratic_mode", False), language=_lang(context)
+                    _effective_socratic_mode(context), language=_lang(context)
                 ),
             )
     else:
         await update.message.reply_text(
             t("common.usage_ask", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
 
@@ -915,7 +916,7 @@ async def quiz_command(update: Update, context):
         await update.message.reply_text(
             t("quiz.usage", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
         return ConversationHandler.END
@@ -937,9 +938,7 @@ async def menu(update: Update, context):
         msg = update.message
     await msg.reply_text(
         t("common.choose_option", _lang(context)),
-        reply_markup=main_menu_keyboard(
-            context.user_data.get("socratic_mode", False), language=_lang(context)
-        ),
+        reply_markup=main_menu_keyboard(_effective_socratic_mode(context), language=_lang(context)),
     )
     if not query:
         return ConversationHandler.END
@@ -1048,9 +1047,7 @@ async def end_conversation(update: Update, context):
         logger.warning("end_conv_edit_fail", user_id=update.effective_user.id, exc_info=True)
     await query.message.reply_text(
         t("common.choose_option", _lang(context)),
-        reply_markup=main_menu_keyboard(
-            context.user_data.get("socratic_mode", False), language=_lang(context)
-        ),
+        reply_markup=main_menu_keyboard(_effective_socratic_mode(context), language=_lang(context)),
     )
     return ConversationHandler.END
 
@@ -1126,7 +1123,7 @@ async def handle_question(update: Update, context):
                     _mem_db,
                 )
 
-            socratic = context.user_data.get("socratic_mode", False)
+            socratic = _effective_socratic_mode(context)
             hint_level = context.user_data.get("hint_level", 0)
             reveal = context.user_data.get("reveal_answer", False)
             learner_profile_block = (
@@ -1275,7 +1272,7 @@ async def handle_question(update: Update, context):
             await thinking_msg.edit_text(
                 t("common.error_try_again", _lang(context)),
                 reply_markup=main_menu_keyboard(
-                    context.user_data.get("socratic_mode", False), language=_lang(context)
+                    _effective_socratic_mode(context), language=_lang(context)
                 ),
             )
         except Exception:
@@ -2022,7 +2019,7 @@ async def handle_lesson_topic(update: Update, context):
             update.message,
             response,
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
             parse_mode="HTML",
         )
@@ -2032,7 +2029,7 @@ async def handle_lesson_topic(update: Update, context):
         await update.message.reply_text(
             t("lesson.error", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
 
@@ -2134,7 +2131,7 @@ async def handle_diagram_topic(update: Update, context):
             photo=InputFile(png_bytes, filename="diagram.png"),
             caption=(caption + xp_text)[:1024],
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False),
+                _effective_socratic_mode(context),
                 language=lang,
             ),
         )
@@ -2144,7 +2141,7 @@ async def handle_diagram_topic(update: Update, context):
         await update.message.reply_text(
             t("diagram.error", lang),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False),
+                _effective_socratic_mode(context),
                 language=lang,
             ),
         )
@@ -2230,9 +2227,7 @@ async def handle_progress(update: Update, context):
         async with factory() as session:
             result = await session.execute(select(User).where(User.telegram_id == telegram_id))
             user = result.scalar_one_or_none()
-            keyboard = main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=language
-            )
+            keyboard = main_menu_keyboard(_effective_socratic_mode(context), language=language)
             if not user:
                 text = t("progress.need_start", language)
             else:
@@ -2324,16 +2319,14 @@ async def handle_language_select(update: Update, context):
     await _db_try(_sync_language)
     await query.message.reply_text(
         t("language.set", _lang(context), name=name),
-        reply_markup=main_menu_keyboard(
-            context.user_data.get("socratic_mode", False), language=_lang(context)
-        ),
+        reply_markup=main_menu_keyboard(_effective_socratic_mode(context), language=_lang(context)),
     )
 
 
 async def handle_socratic_toggle(update: Update, context):
     query = update.callback_query
     await query.answer()
-    current = context.user_data.get("socratic_mode", False)
+    current = _effective_socratic_mode(context)
     context.user_data["socratic_mode"] = not current
     try:
         await query.edit_message_reply_markup(reply_markup=None)
@@ -2516,7 +2509,7 @@ async def handle_hint(update: Update, context):
         await query.message.reply_text(
             t("tutor.hint_revealed", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
         return
@@ -2529,7 +2522,7 @@ async def handle_hint(update: Update, context):
         await query.message.reply_text(
             t("tutor.no_question", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
         return
@@ -2556,7 +2549,7 @@ async def handle_hint(update: Update, context):
                 grade_level=context.user_data.get("grade_level"),
                 subject=context.user_data.get("tutor_subject") or context.user_data.get("subject"),
                 language=context.user_data.get("language", "en"),
-                socratic_mode=context.user_data.get("socratic_mode", False),
+                socratic_mode=_effective_socratic_mode(context),
                 hint_level=hint_level,
                 reveal_answer=False,
                 memory_context=memory_context,
@@ -2600,7 +2593,7 @@ async def handle_hint(update: Update, context):
         await hint_msg.edit_text(
             t("common.error", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
 
@@ -2617,7 +2610,7 @@ async def handle_reveal_answer(update: Update, context):
         await query.message.reply_text(
             t("tutor.no_question", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
         return
@@ -2692,7 +2685,7 @@ async def handle_reveal_answer(update: Update, context):
         await reveal_msg.edit_text(
             t("common.error", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False), language=_lang(context)
+                _effective_socratic_mode(context), language=_lang(context)
             ),
         )
 
@@ -2714,7 +2707,7 @@ async def handle_general_message(update: Update, context):
                 f'I understood: "{intent["intent"]}" (confidence: {intent["confidence"]:.0%})\n\n'
                 f"Use the 📝 Quiz or 📋 Lesson Plan buttons in the menu.",
                 reply_markup=main_menu_keyboard(
-                    context.user_data.get("socratic_mode", False), language=_lang(context)
+                    _effective_socratic_mode(context), language=_lang(context)
                 ),
             )
             return ConversationHandler.END
@@ -2723,7 +2716,7 @@ async def handle_general_message(update: Update, context):
                 f'I understood: "{intent["intent"]}" (confidence: {intent["confidence"]:.0%})\n\n'
                 f"Use the menu buttons to access specific features.",
                 reply_markup=main_menu_keyboard(
-                    context.user_data.get("socratic_mode", False), language=_lang(context)
+                    _effective_socratic_mode(context), language=_lang(context)
                 ),
             )
             return ConversationHandler.END
@@ -2906,7 +2899,7 @@ async def handle_recovery_view(update: Update, context):
 async def progress_command(update: Update, context):
     telegram_id = update.effective_user.id
     language = _lang(context)
-    menu = main_menu_keyboard(context.user_data.get("socratic_mode", False), language=language)
+    menu = main_menu_keyboard(_effective_socratic_mode(context), language=language)
 
     async def _handle():
         factory = async_session_factory()
@@ -3199,7 +3192,7 @@ async def handle_link_otp(update: Update, context):
         await update.message.reply_text(
             t("link.verified", _lang(context)),
             reply_markup=main_menu_keyboard(
-                context.user_data.get("socratic_mode", False),
+                _effective_socratic_mode(context),
                 language=_lang(context),
             ),
         )
@@ -3775,8 +3768,7 @@ async def set_bot_profile(app):
         ),
         (
             "short_description",
-            "ለኢትዮጵያ 7–12ኛ ክፍል የሳይንስ ትምህርት ረዳት "
-            "(ባዮሎጂ፣ ኬሚስትሪ፣ ፊዚክስ፣ ሂሳብ)።",
+            "ለኢትዮጵያ 7–12ኛ ክፍል የሳይንስ ትምህርት ረዳት " "(ባዮሎጂ፣ ኬሚስትሪ፣ ፊዚክስ፣ ሂሳብ)።",
             "am",
         ),
     ]
@@ -3797,9 +3789,7 @@ async def set_bot_profile(app):
                     await app.bot.get_my_short_description(language_code=language_code)
                 ).short_description
                 if current != text:
-                    await app.bot.set_my_short_description(
-                        text, language_code=language_code
-                    )
+                    await app.bot.set_my_short_description(text, language_code=language_code)
         except Exception:
             logger.warning(
                 "bot_profile_set_failed", kind=kind, language=language_code, exc_info=True
