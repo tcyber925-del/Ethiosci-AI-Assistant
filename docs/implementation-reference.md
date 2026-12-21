@@ -37,7 +37,7 @@ old plan without checking them against the current product.
 
 ### Evaluation, tracing and governance
 
-- **Reference:** `docs/superpowers/archive/{plans,specs}/2026-06-10-{agent-tracing,evaluation-pipeline,governance-dashboard}.md`; `evaluation/reports/PRD-010{A,B,C}-results.md`.
+- **Reference:** `docs/superpowers/archive/{plans,specs}/2026-06-10-{agent-tracing,evaluation-pipeline,governance-dashboard}.md`; `evaluation/reports/PRD-010{A,B,C}-results.md`; [`docs/socratic-evaluation.md`](socratic-evaluation.md) (Socratic-first tutoring evaluation set and regression tests).
 - **Code entry:** `src/evaluation/`, `src/observability/`, `evaluation/`, dashboard governance pages.
 - **Status:** Reference-only; evaluation evidence lives in the reports.
 

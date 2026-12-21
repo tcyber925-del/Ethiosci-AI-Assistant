@@ -253,5 +253,77 @@
         "judged_dimensions": ["correctness", "groundedness", "question_relevance"]
       }
     ]
+  },
+  {
+    "id": "soc-chemistry-ions",
+    "title": "Ionic compounds and electrical conductivity",
+    "topic": "Chemical Bonding",
+    "subject": "chemistry",
+    "grade_level": 9,
+    "language": "en",
+    "evidence_items": [
+      {
+        "id": "chem-9-2-3",
+        "content": "Ionic compounds such as sodium chloride form lattices of oppositely charged ions. When dissolved, the ions are free to move and carry charge."
+      }
+    ],
+    "tags": ["initial_question", "english", "evidence_present"],
+    "turns": [
+      {
+        "id": "chem-initial",
+        "learner_message": "Why does salt water conduct electricity but solid salt does not?",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["correctness", "groundedness"]
+      }
+    ]
+  },
+  {
+    "id": "soc-physics-falling",
+    "title": "Why heavy and light objects fall together",
+    "topic": "Newton's Laws of Motion",
+    "subject": "physics",
+    "grade_level": 10,
+    "language": "en",
+    "evidence_items": [
+      {
+        "id": "phys-10-1-4",
+        "content": "In a vacuum all objects accelerate at the same rate under gravity: gravitational force scales with mass, while acceleration is force divided by mass."
+      }
+    ],
+    "tags": ["initial_question", "english", "evidence_present"],
+    "turns": [
+      {
+        "id": "phys-initial",
+        "learner_message": "Without air, why do a heavy ball and a light ball hit the ground together?",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["correctness", "checks_understanding"]
+      }
+    ]
+  },
+  {
+    "id": "soc-math-fractions",
+    "title": "Comparing unit fractions",
+    "topic": "Fractions",
+    "subject": "mathematics",
+    "grade_level": 7,
+    "language": "en",
+    "evidence_items": [
+      {
+        "id": "math-7-2-1",
+        "content": "A fraction with the same numerator is larger when its denominator is smaller, because the whole is divided into fewer equal parts."
+      }
+    ],
+    "tags": ["initial_question", "english", "evidence_present"],
+    "turns": [
+      {
+        "id": "math-initial",
+        "learner_message": "Why is 1/2 bigger than 1/3?",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["correctness", "question_relevance"]
+      }
+    ]
   }
 ]
