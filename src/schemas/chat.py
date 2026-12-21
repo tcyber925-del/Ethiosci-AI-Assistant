@@ -5,6 +5,7 @@ from pydantic import Field
 
 from src.schemas.base import SchemaModel
 from src.schemas.common import LanguageEnum, SubjectEnum
+from src.schemas.conversation import SOCRATIC_FIRST_DEFAULT
 
 
 class TutorRequest(SchemaModel):
@@ -16,7 +17,9 @@ class TutorRequest(SchemaModel):
     language: LanguageEnum = LanguageEnum.EN
     use_rag: bool = True
     model: Optional[str] = None
-    socratic_mode: bool = False
+    # None means "no preference" and resolves to Socratic-first tutoring; an
+    # explicit False selects direct explanation.
+    socratic_mode: Optional[bool] = None
     hint_level: int = 0
     reveal_answer: bool = False
     misconception_detected: bool = False
@@ -36,7 +39,7 @@ class TutorResponse(SchemaModel):
     status: str = "approved"
     requires_teacher_review: bool = False
     session_id: str = ""
-    socratic_mode: bool = False
+    socratic_mode: bool = SOCRATIC_FIRST_DEFAULT
     socratic_stage: str = ""
     socratic_focus: str = ""
     socratic_understanding: str = ""

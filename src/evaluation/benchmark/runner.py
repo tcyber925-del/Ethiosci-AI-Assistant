@@ -81,6 +81,9 @@ class BenchmarkRunner:
             user_message=scenario["question"],
             grade_level=scenario.get("grade_level", 8),
             language=scenario.get("language", "en"),
+            # Benchmarks compare against direct-answer baselines; don't inherit
+            # the Socratic-first product default.
+            socratic_mode=False,
         )
 
     async def run_all(

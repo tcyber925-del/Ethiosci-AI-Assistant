@@ -386,6 +386,14 @@ Key environment variables (see `.env.example` for full list):
 | GET | `/graph/traces` | List recent pipeline traces |
 | GET | `/graph/traces/{trace_id}` | Get specific trace details |
 
+#### Tutoring mode
+
+Learner tutoring is **Socratic-first**: when a request omits `socratic_mode`, the
+tutor guides with questions instead of giving the answer away. Send
+`socratic_mode: false` for direct explanation; `/reveal` (or `reveal_answer: true`)
+always returns the full answer. The single source of truth for this policy is
+`SOCRATIC_FIRST_DEFAULT` / `resolve_socratic_mode()` in `src/schemas/conversation.py`.
+
 ### Auth
 
 | Method | Path | Description |

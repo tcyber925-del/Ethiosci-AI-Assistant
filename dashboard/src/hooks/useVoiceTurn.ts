@@ -12,6 +12,7 @@ interface UseVoiceTurnOptions {
   language: string
   selectedModel?: string
   subject?: string
+  socraticMode?: boolean
   onTranscript?: (text: string) => void
   onToken?: (text: string) => void
   onError?: (error: AppError) => void
@@ -33,6 +34,7 @@ export function useVoiceTurn({
   language,
   selectedModel,
   subject,
+  socraticMode,
   onTranscript,
   onToken,
   onError,
@@ -139,6 +141,7 @@ export function useVoiceTurn({
             },
             ctrl.signal,
             subject,
+            socraticMode,
           )
         } catch (err: unknown) {
           if (err instanceof DOMException && err.name === 'AbortError') return
@@ -157,7 +160,7 @@ export function useVoiceTurn({
       setState('error')
       onError?.({ category: 'client', retryable: false })
     }
-  }, [gradeLevel, language, selectedModel, cleanupMedia, onTranscript, onToken, onError])
+  }, [gradeLevel, language, selectedModel, socraticMode, cleanupMedia, onTranscript, onToken, onError])
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current?.state === 'recording') {

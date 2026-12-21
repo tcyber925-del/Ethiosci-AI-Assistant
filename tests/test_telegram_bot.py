@@ -105,6 +105,80 @@ async def test_handle_hint_calls_run_graph_and_renders_html(monkeypatch):
     assert context.user_data["socratic_mode"] is True
     assert context.user_data["hint_level"] == 1
     bot.run_graph.assert_awaited_once()
+    assert bot.run_graph.await_args.kwargs["socratic_mode"] is True
+
+
+@pytest.mark.asyncio
+async def test_handle_hint_honors_explicit_direct_mode(monkeypatch):
+    mock_result = SimpleNamespace(answer="Hint", misconception_detected=False, sources=[])
+    monkeypatch.setattr(bot, "run_graph", AsyncMock(return_value=mock_result))
+    monkeypatch.setattr(bot, "_build_memory_context", AsyncMock(return_value=(None, None, "", [])))
+    monkeypatch.setattr(bot, "_reply_long", AsyncMock())
+
+    mock_session = AsyncMock()
+    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_session.__aexit__ = AsyncMock(return_value=None)
+    monkeypatch.setattr(bot, "async_session_factory", MagicMock(return_value=MagicMock(return_value=mock_session)))
+
+    hint_msg = SimpleNamespace(edit_text=AsyncMock(), reply_text=AsyncMock())
+    message = SimpleNamespace(reply_text=AsyncMock(return_value=hint_msg))
+    query = SimpleNamespace(
+        data="hint_2",
+        answer=AsyncMock(),
+        edit_message_reply_markup=AsyncMock(),
+        message=message,
+    )
+    update = SimpleNamespace(callback_query=query, effective_user=SimpleNamespace(id=12345))
+    context = SimpleNamespace(
+        user_data={
+            "socratic_mode": False,
+            "ask_question": "What is photosynthesis?",
+            "hint_level": 1,
+            "reveal_answer": False,
+            "language": "en",
+        }
+    )
+
+    await bot.handle_hint(update, context)
+
+    assert bot.run_graph.await_args.kwargs["socratic_mode"] is False
+
+
+@pytest.mark.asyncio
+async def test_socratic_command_turns_off_default_mode():
+    message = SimpleNamespace(reply_text=AsyncMock())
+    update = SimpleNamespace(message=message)
+    context = SimpleNamespace(user_data={})
+
+    await bot.socratic_command(update, context)
+
+    assert context.user_data["socratic_mode"] is False
+
+
+@pytest.mark.asyncio
+async def test_hint_command_propagates_effective_mode(monkeypatch):
+    mock_result = SimpleNamespace(answer="Hint", misconception_detected=False)
+    monkeypatch.setattr(bot, "run_graph", AsyncMock(return_value=mock_result))
+    monkeypatch.setattr(bot, "_build_memory_context", AsyncMock(return_value=(None, None, "", [])))
+    monkeypatch.setattr(bot, "_build_learner_profile", AsyncMock(return_value=""))
+    monkeypatch.setattr(bot, "_reply_long", AsyncMock())
+
+    mock_session = AsyncMock()
+    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_session.__aexit__ = AsyncMock(return_value=None)
+    monkeypatch.setattr(
+        bot, "async_session_factory", MagicMock(return_value=MagicMock(return_value=mock_session))
+    )
+
+    message = SimpleNamespace(reply_text=AsyncMock())
+    update = SimpleNamespace(message=message, effective_user=SimpleNamespace(id=1))
+    context = SimpleNamespace(
+        user_data={"ask_question": "What is photosynthesis?", "hint_level": 0, "language": "en"}
+    )
+
+    await bot.hint_command(update, context)
+
+    assert bot.run_graph.await_args.kwargs["socratic_mode"] is True
 
 
 @pytest.mark.asyncio

@@ -49,6 +49,7 @@ class TutorSynthesisAgent:
             intent=intent,
             misconception_detected=misconception_detected,
             learner_profile_block=learner_profile_block,
+            reveal_answer=reveal_answer,
         )
 
         system = get_system_prompt(strategy)

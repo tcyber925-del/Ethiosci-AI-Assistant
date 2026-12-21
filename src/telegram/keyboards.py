@@ -1,3 +1,4 @@
+from src.schemas.conversation import SOCRATIC_FIRST_DEFAULT
 from src.telegram.i18n import t
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -43,7 +44,7 @@ def lesson_features_keyboard(features: dict | None = None, language: str = "en")
     return InlineKeyboardMarkup(buttons)
 
 
-def main_menu_keyboard(socratic_enabled: bool = False, language: str = "en"):
+def main_menu_keyboard(socratic_enabled: bool = SOCRATIC_FIRST_DEFAULT, language: str = "en"):
     socratic_label = t("socratic_on", language) if socratic_enabled else t("socratic_off", language)
     buttons = [
         [InlineKeyboardButton(t("ask_question", language), callback_data="tutor")],
@@ -199,7 +200,9 @@ def provider_models_keyboard(
     return buttons
 
 
-def socratic_toggle_keyboard(socratic_enabled: bool = False, language: str = "en"):
+def socratic_toggle_keyboard(
+    socratic_enabled: bool = SOCRATIC_FIRST_DEFAULT, language: str = "en"
+):
     label = "🧠 Turn OFF" if socratic_enabled else "🧠 Turn ON"
     data = "socratic_off" if socratic_enabled else "socratic_on"
     buttons = [

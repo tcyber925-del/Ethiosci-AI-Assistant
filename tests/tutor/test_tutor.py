@@ -72,3 +72,36 @@ async def test_agent_uses_socratic_when_in_socratic_mode():
     )
 
     assert response.teaching_strategy == TeachingStrategy.SOCRATIC
+
+
+@pytest.mark.asyncio
+async def test_reveal_after_hint_uses_direct_strategy_and_reveal_prompt():
+    mock_router = MagicMock()
+    mock_router.route = AsyncMock(
+        return_value={
+            "content": "The answer is 4. [id:bio_ch4_22]",
+            "model": "test-model",
+            "confidence": 0.9,
+        }
+    )
+
+    agent = TutorSynthesisAgent(mock_router)
+    response = await agent.generate(
+        user_message="What is meiosis?",
+        evidence_items=[{"id": "bio_ch4_22", "content": "Meiosis has four stages"}],
+        evidence_synthesis="",
+        grade_level=10,
+        language="en",
+        socratic_mode=True,
+        hint_level=2,
+        reveal_answer=True,
+        learner_profile_block="",
+        messages=[],
+        intent="tutor",
+        misconception_detected=False,
+        student_misconceptions=[],
+    )
+
+    assert response.teaching_strategy == TeachingStrategy.DIRECT_EXPLANATION
+    system_prompt = mock_router.route.call_args.args[0][0]["content"]
+    assert "The student has requested the final answer" in system_prompt

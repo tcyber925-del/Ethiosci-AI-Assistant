@@ -258,8 +258,19 @@ class TutorNode:
 
         if state.ungrounded_claims:
             system += "\n\n## Revision Feedback\n"
-            system += "Your previous response contained claims that could not be verified against the provided evidence. "
-            system += "Please revise the response to fix the following ungrounded claims:\n"
+            if state.socratic_mode:
+                system += (
+                    "You are in Socratic guided-learning mode. Keep guiding the student "
+                    "with questions; do not switch to a direct-answer style. Turn any "
+                    "unsupported assertion into a guiding question or remove it. "
+                    "The flagged statements were:\n"
+                )
+            else:
+                system += (
+                    "Your previous response contained claims that could not be verified "
+                    "against the provided evidence. Please revise the response to fix the "
+                    "following ungrounded claims:\n"
+                )
             for i, claim in enumerate(state.ungrounded_claims, 1):
                 system += f'\n{i}. "{claim}"'
             system += "\n\nEnsure EVERY claim in your response is directly supported by the provided evidence. "

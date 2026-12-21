@@ -26,6 +26,19 @@ def test_hint_level_triggers_socratic():
     assert result == TeachingStrategy.SOCRATIC
 
 
+def test_reveal_answer_overrides_hint_and_socratic():
+    result = select_teaching_strategy(
+        user_message="What is mitosis?",
+        socratic_mode=True,
+        hint_level=3,
+        intent="tutor",
+        misconception_detected=False,
+        learner_profile_block="",
+        reveal_answer=True,
+    )
+    assert result == TeachingStrategy.DIRECT_EXPLANATION
+
+
 def test_quiz_intent_returns_assessment_prep():
     result = select_teaching_strategy(
         user_message="Quiz me on genetics",

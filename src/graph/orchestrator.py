@@ -28,6 +28,7 @@ from src.graph.state import AgentState, GraphOutput
 from src.llm.router import ModelRouter
 from src.observability.langsmith import capture_run_id, should_trace, traced_run
 from src.retrieval.adapter import VectorStoreAdapter
+from src.schemas.conversation import SOCRATIC_FIRST_DEFAULT, resolve_socratic_mode
 from src.schemas.streaming import TokenChunk
 
 try:
@@ -137,7 +138,7 @@ async def run_graph(
     topic: Optional[str] = None,
     language: str = "en",
     preferred_model: str | None = None,
-    socratic_mode: bool = False,
+    socratic_mode: bool = SOCRATIC_FIRST_DEFAULT,
     hint_level: int = 0,
     reveal_answer: bool = False,
     session_id: str | None = None,
@@ -156,6 +157,7 @@ async def run_graph(
     Routes to either legacy or agentic pipeline based on query complexity.
     Pass token_queue to enable streaming of LLM tokens to the caller.
     """
+    socratic_mode = resolve_socratic_mode(socratic_mode, reveal_answer=reveal_answer)
     trace = pipeline_monitor.start_trace(
         metadata={
             "user_id": str(user_id) if user_id else None,
@@ -307,7 +309,7 @@ async def run_graph(
         status=result.get("status", "pending"),
         requires_teacher_review=result.get("requires_teacher_review", False),
         session_id=result.get("session_id", ""),
-        socratic_mode=result.get("socratic_mode", False),
+        socratic_mode=result.get("socratic_mode", SOCRATIC_FIRST_DEFAULT),
         guiding_question=result.get("guiding_question", ""),
         socratic_stage=result.get("socratic_stage", ""),
         socratic_focus=result.get("socratic_focus", ""),

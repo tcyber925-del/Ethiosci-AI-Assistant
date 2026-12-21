@@ -24,7 +24,11 @@ from src.guardrails.input.prompt_injection import PromptInjectionDetector
 from src.guardrails.input.sanitizer import InputSanitizer
 from src.guardrails.output import OutputGuardrailRunner
 from src.schemas.common import LanguageEnum
-from src.schemas.conversation import ConversationRequest, ConversationResponse
+from src.schemas.conversation import (
+    ConversationRequest,
+    ConversationResponse,
+    resolve_socratic_mode,
+)
 from src.schemas.streaming import TokenChunk
 from src.voice.providers import speech_registry as _speech_registry
 
@@ -42,6 +46,20 @@ event_logger = EventLogger()
 context_adapter = TutorContextAdapter()
 
 
+def _socratic_updates_from_result(result) -> dict:
+    """Return only non-empty Socratic progress fields from a graph result."""
+    return {
+        key: value
+        for key, value in {
+            "socratic_stage": getattr(result, "socratic_stage", ""),
+            "current_focus": getattr(result, "socratic_focus", ""),
+            "student_understanding": getattr(result, "socratic_understanding", ""),
+            "next_question": getattr(result, "socratic_next_question", ""),
+        }.items()
+        if value
+    }
+
+
 class ConversationService:
     async def process(
         self,
@@ -53,9 +71,11 @@ class ConversationService:
         grade_level = metadata.get("grade_level")
         subject = metadata.get("subject")
         model = metadata.get("model")
-        socratic_mode = metadata.get("socratic_mode", False)
         hint_level = metadata.get("hint_level", 0)
         reveal_answer = metadata.get("reveal_answer", False)
+        socratic_mode = resolve_socratic_mode(
+            metadata.get("socratic_mode"), reveal_answer=reveal_answer
+        )
         generate_diagram = metadata.get("generate_diagram", True)
 
         effective_language = await self._resolve_language(
@@ -96,7 +116,7 @@ class ConversationService:
                 socratic_next_question=(
                     socratic_state_rec.next_question if socratic_state_rec else ""
                 ),
-messages=conversation_messages,
+                messages=conversation_messages,
                 db_session_factory=async_session_factory,
                 workspace_id=metadata.get("workspace_id"),
             )
@@ -183,9 +203,11 @@ messages=conversation_messages,
         grade_level = metadata.get("grade_level")
         subject = metadata.get("subject")
         model = metadata.get("model")
-        socratic_mode = metadata.get("socratic_mode", False)
         hint_level = metadata.get("hint_level", 0)
         reveal_answer = metadata.get("reveal_answer", False)
+        socratic_mode = resolve_socratic_mode(
+            metadata.get("socratic_mode"), reveal_answer=reveal_answer
+        )
 
         effective_language = await self._resolve_language(
             request.language, request.user_id, session
@@ -273,6 +295,7 @@ messages=conversation_messages,
                 "model_used": result.model_used,
                 "confidence": result.confidence,
                 "sources": result.sources,
+                "socratic_mode": result.socratic_mode,
                 **gamification,
                 "status": result.status,
             }
@@ -297,9 +320,11 @@ messages=conversation_messages,
         grade_level = metadata.get("grade_level")
         subject = metadata.get("subject")
         model = metadata.get("model")
-        socratic_mode = metadata.get("socratic_mode", False)
         hint_level = metadata.get("hint_level", 0)
         reveal_answer = metadata.get("reveal_answer", False)
+        socratic_mode = resolve_socratic_mode(
+            metadata.get("socratic_mode"), reveal_answer=reveal_answer
+        )
 
         effective_language = await self._resolve_language(
             request.language, request.user_id, session
@@ -412,6 +437,7 @@ messages=conversation_messages,
                 "confidence": result.confidence,
                 "sources": result.sources,
                 "session_id": result.session_id,
+                "socratic_mode": result.socratic_mode,
                 **gamification,
                 "status": result.status,
             }
@@ -527,17 +553,16 @@ messages=conversation_messages,
         uid = UUID(user_id)
         gamification = {}
         try:
-            if socratic_mode and topic and uid:
+            # Only persist real Socratic progress. With Socratic-first as the
+            # default, most turns have no stage/focus yet; writing blanks would
+            # insert or overwrite a row on every turn.
+            socratic_updates = _socratic_updates_from_result(result)
+            if socratic_mode and topic and uid and socratic_updates:
                 await socratic_manager.update_state(
                     user_id=uid,
                     topic=topic,
                     db=session,
-                    updates={
-                        "socratic_stage": result.socratic_stage,
-                        "current_focus": result.socratic_focus,
-                        "student_understanding": result.socratic_understanding,
-                        "next_question": result.socratic_next_question,
-                    },
+                    updates=socratic_updates,
                 )
 
             conversation_messages.append({"role": "user", "content": transcript})

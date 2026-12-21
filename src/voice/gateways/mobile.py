@@ -6,7 +6,8 @@ v2 contract:
             - stt_language (str, default "en")
             - topic (str, optional)
             - grade_level (int, optional)
-            - socratic_mode (bool, default false)
+            - socratic_mode (bool, optional) — omitted means Socratic-first;
+              false requests direct explanation
             - hint_level (int, default 0)
             - reveal_answer (bool, default false)
             - offline_queue_id (str, optional — set when retried from offline queue)
@@ -71,7 +72,7 @@ class MobileVoiceAdapter(BaseVoiceAdapter[tuple[bytes, dict], dict]):
             metadata={
                 "topic": meta.get("topic", ""),
                 "grade_level": meta.get("grade_level", ""),
-                "socratic_mode": meta.get("socratic_mode", False),
+                "socratic_mode": meta.get("socratic_mode"),
                 "hint_level": meta.get("hint_level", 0),
                 "reveal_answer": meta.get("reveal_answer", False),
                 "audio_format": meta.get("audio_format", "wav"),

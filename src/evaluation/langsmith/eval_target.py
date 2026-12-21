@@ -13,6 +13,9 @@ async def eval_target(inputs: dict) -> dict:
         user_message=inputs["question"],
         grade_level=inputs.get("grade_level"),
         language=inputs.get("language", "en"),
+        # Evaluation baselines were recorded with direct answers; keep the
+        # eval target deterministic instead of inheriting Socratic-first.
+        socratic_mode=False,
     )
     return {
         "answer": result.answer,

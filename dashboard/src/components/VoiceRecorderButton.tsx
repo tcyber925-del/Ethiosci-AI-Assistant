@@ -17,6 +17,7 @@ interface VoiceRecorderButtonProps {
   topic?: string
   subject?: string
   language?: string
+  socraticMode?: boolean
   streaming?: boolean
 }
 
@@ -29,6 +30,7 @@ export function VoiceRecorderButton({
   topic,
   subject,
   language = 'am',
+  socraticMode,
   streaming,
 }: VoiceRecorderButtonProps) {
   const ta = useTranslations('ask')
@@ -111,6 +113,7 @@ export function VoiceRecorderButton({
     formData.append('language', language)
     if (topic) formData.append('topic', topic)
     if (subject) formData.append('subject', subject)
+    if (socraticMode !== undefined) formData.append('socratic_mode', String(socraticMode))
     if (userId) formData.append('user_id', userId)
 
     try {

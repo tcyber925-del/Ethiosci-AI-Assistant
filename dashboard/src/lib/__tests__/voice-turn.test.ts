@@ -57,6 +57,25 @@ describe("voiceTurnFetch — structured AppError delivery", () => {
     expect(cb.onError).toHaveBeenCalledWith(expect.objectContaining({ category: "server", status: 500, retryable: true }));
   });
 
+  it("sends explicit socratic_mode when provided", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      sse(['data: {"delta":"","node":"tutor","done":true,"error":null,"status":false}\n']),
+    );
+    const cb = callbacks();
+    await voiceTurnFetch(
+      new Blob(["x"], { type: "audio/webm" }),
+      12,
+      "en",
+      "",
+      cb,
+      undefined,
+      "biology",
+      false,
+    );
+    const body = vi.mocked(fetch).mock.calls[0][1]?.body as FormData;
+    expect(body.get("socratic_mode")).toBe("false");
+  });
+
   it("chunk.error → service retryable AppError", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       sse(['data: {"delta":"","node":"tutor","done":false,"error":"upstream failure","status":false}\n']),
