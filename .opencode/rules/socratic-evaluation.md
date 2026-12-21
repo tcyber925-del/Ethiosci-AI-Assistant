@@ -25,7 +25,15 @@ after answering; the conversation service persists the resulting fields.
 | `understanding_check` | correct answer | `consolidated` (transfer passed) |
 | `understanding_check` | stuck / incorrect | `worked_example` (re-teach) |
 | any | explicit explanation request | `worked_example` or `direct_explanation` |
-| any | reveal answer / explicit answer request | `understanding_check` (direct-answer prompt) |
+| any | explicit answer request in Socratic mode | `understanding_check` (direct-answer prompt) |
+
+Note: `reveal_answer=True` resolves to **non-Socratic** mode in
+`run_graph`/`resolve_socratic_mode`, so on the service path it never reaches this
+state machine. The reveal branch of `plan_socratic_turn` exists for callers that
+invoke `TutorNode` directly with both flags; the service path keeps the existing
+direct-answer prompt. "Explicit answer request" is matched only for imperative
+phrasing ("give me the answer", "what is the answer"), not declarative attempts
+("I think the answer is glucose").
 
 Rules:
 

@@ -81,11 +81,11 @@ _EXPLANATION_REQUEST_PATTERNS = (
 )
 
 _ANSWER_REQUEST_PATTERNS = (
-    r"\b(?:the|final|correct)\s+answer\b",
-    r"\banswer\s+is\b",
-    r"\bgive\s+me\s+the\s+answer\b",
+    r"\b(?:give|show|tell)\s+me\s+(?:the\s+)?(?:final\s+|correct\s+)?answer\b",
+    r"\bwhat(?:'s|\s+is)\s+the\s+(?:final\s+|correct\s+)?answer\b",
+    r"\b(?:the\s+)?final\s+answer\b",
+    r"\banswer\s+it\s+for\s+me\b",
     r"\breveal\b",
-    r"\bshow\s+me\s+the\s+answer\b",
 )
 
 _AFFIRMATION_PATTERNS = (
@@ -127,6 +127,9 @@ _PARTIAL_PATTERNS = (
 )
 
 _CONTRAST_CUES = ("but", "however", "although", "though")
+
+_EXPLANATORY_MISCONCEPTION = re.compile(r"\b(?:a|the)\s+common\s+misconception\s+is\b")
+_LEARNER_ATTRIBUTION_CUES = ("your", "you ", "you'", "that's", "that is", "this is")
 
 
 @dataclass(frozen=True)
@@ -392,11 +395,25 @@ def _has_affirmation(text: str) -> bool:
 def _has_partial(text: str) -> bool:
     for sentence in _sentences(text):
         lower = sentence.lower()
+        if sentence.endswith("?"):
+            continue
         if _matches(lower, _PARTIAL_PATTERNS):
             return True
         if any(cue in lower for cue in _CONTRAST_CUES) and _matches(lower, _AFFIRMATION_PATTERNS):
             return True
     return False
+
+
+def _misconception_targets_learner(answer: str) -> bool:
+    """False for a generic explanatory aside ("a common misconception is...").
+
+    The tutor often explains a misconception that the learner did not express.
+    That should not be recorded as evidence that the learner answered wrongly.
+    """
+    lower = (answer or "").lower()
+    if not _EXPLANATORY_MISCONCEPTION.search(lower):
+        return True
+    return any(cue in lower for cue in _LEARNER_ATTRIBUTION_CUES)
 
 
 def extract_guiding_question(answer: str) -> str:
@@ -438,7 +455,7 @@ def finalize_socratic_turn(
     if signal.is_stuck:
         # Repeated confusion is escalation, never a mastery claim.
         understanding = OBSERVED_STUCK
-    elif misconception_detected:
+    elif misconception_detected and _misconception_targets_learner(answer):
         understanding = INFERRED_INCORRECT
         normalized = _stage_after_incorrect(normalized)
     elif signal.kind in ("request_explanation", "request_answer"):

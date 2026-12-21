@@ -7,6 +7,7 @@ import re
 from src.agents.tutor import behavior
 from src.agents.tutor.socratic_progression import (
     SocraticTurnPlan,
+    classify_learner_message,
     finalize_socratic_turn,
     plan_socratic_turn,
 )
@@ -182,6 +183,16 @@ class TutorNode:
         """Advance the persisted Socratic state before the prompt is built."""
         if not state.socratic_mode:
             return None
+        if state.socratic_turn_planned:
+            # A revise -> tutor pass for the same learner message: reuse the
+            # first plan instead of advancing the state machine again.
+            return SocraticTurnPlan(
+                stage=state.socratic_stage,
+                focus=state.socratic_focus or "",
+                previous_question=state.socratic_next_question,
+                signal=classify_learner_message(state.user_message),
+                guidance=state.socratic_turn_guidance,
+            )
         plan = plan_socratic_turn(
             stage=state.socratic_stage,
             focus=state.socratic_focus,
@@ -194,6 +205,8 @@ class TutorNode:
         )
         state.socratic_stage = plan.stage
         state.socratic_focus = plan.focus
+        state.socratic_turn_guidance = plan.guidance
+        state.socratic_turn_planned = True
         return plan
 
     def _finalize_socratic_turn(
@@ -203,7 +216,7 @@ class TutorNode:
         answer: str,
     ) -> None:
         """Record what the tutor's reply implies for the next turn."""
-        if plan is None:
+        if plan is None or state.socratic_turn_finalized:
             return
         outcome = finalize_socratic_turn(
             stage=plan.stage,
@@ -217,6 +230,7 @@ class TutorNode:
         if outcome.next_question:
             state.socratic_next_question = outcome.next_question
             state.guiding_question = outcome.next_question
+        state.socratic_turn_finalized = True
 
     async def _legacy_call(
         self, state: AgentState, plan: SocraticTurnPlan | None = None
@@ -407,7 +421,9 @@ class TutorNode:
             if response.misconceptions_addressed
             else state.misconception_correction
         )
-        if response.misconceptions_addressed or _detect_misconception(response.content)[0]:
+        if plan is not None and (
+            response.misconceptions_addressed or _detect_misconception(response.content)[0]
+        ):
             state.misconception_detected = True
         self._finalize_socratic_turn(state, plan, response.content)
 
