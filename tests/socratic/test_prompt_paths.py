@@ -272,12 +272,16 @@ async def test_agent_misconception_in_socratic_mode_keeps_socratic_prompt():
         socratic_mode=True,
         misconception_detected=True,
         student_misconceptions=["plants eat soil"],
+        learner_profile_block="weak_areas: photosynthesis",
     )
 
     system = _system(router)
     assert response.teaching_strategy == TeachingStrategy.SOCRATIC
     assert "gently correct" in system
     assert "guiding question" in system.lower()
+    # Misconceptions are only injected through the learner profile block.
+    assert "### Known Misconceptions" in system
+    assert "plants eat soil" in system
 
 
 @pytest.mark.asyncio

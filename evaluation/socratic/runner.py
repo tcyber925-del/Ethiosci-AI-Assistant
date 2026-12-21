@@ -25,32 +25,52 @@ from evaluation.socratic.scorer import (
     JUDGE_SCORE_THRESHOLD,
     build_judge_prompt,
     check_coverage,
-    evaluate_case,
+    check_turn,
 )
 
 DEFAULT_DATASET = Path("evaluation/datasets/socratic.json")
 
-Judge = Callable[[str], dict[str, Any]]
+Judge = Callable[[str], Any]
+
+
+def response_key(case_id: str, turn_id: str) -> str:
+    """Key for a tutor response: turn ids are only unique within a case."""
+    return f"{case_id}/{turn_id}"
 
 
 def load_socratic_cases(path: str | Path = DEFAULT_DATASET) -> list[SocraticCase]:
     dataset_path = Path(path)
-    with open(dataset_path) as handle:
+    with open(dataset_path, encoding="utf-8") as handle:
         raw = json.load(handle)
     return [SocraticCase.model_validate(entry) for entry in raw]
 
 
-def _parse_judge_output(output: dict[str, Any]) -> tuple[dict[str, float], str]:
-    scores = output.get("scores", output)
+def _parse_judge_output(output: Any) -> tuple[dict[str, float], str]:
+    """Parse a judge reply without trusting its shape.
+
+    A judge is a model: it can return a list, a scalar, ``{"scores": null}`` or
+    a score that is not a number. Anything unparseable is dropped, which the
+    runner reports as pending rather than crashing the whole run.
+    """
+    if not isinstance(output, dict):
+        return {}, ""
+
+    raw_rationale = output.get("rationale", "")
+    rationale = raw_rationale if isinstance(raw_rationale, str) else ""
+
+    raw_scores = output.get("scores", output)
+    if not isinstance(raw_scores, dict):
+        return {}, rationale
+
     parsed: dict[str, float] = {}
-    for name, value in scores.items():
-        if name == "rationale":
+    for name, value in raw_scores.items():
+        if name == "rationale" or isinstance(value, bool):
             continue
         try:
-            parsed[name] = float(value)
+            parsed[str(name)] = float(value)
         except (TypeError, ValueError):
             continue
-    return parsed, str(output.get("rationale", ""))
+    return parsed, rationale
 
 
 def run_socratic_eval(
@@ -60,9 +80,10 @@ def run_socratic_eval(
 ) -> SocraticEvalSummary:
     """Run deterministic checks, then optional model-judged checks.
 
-    ``responses`` maps turn ids to tutor responses. A turn is judged only when
-    both a judge and a response exist; everything else is reported as pending
-    so the deterministic result is never silently presented as a quality pass.
+    ``responses`` maps ``f"{case_id}/{turn_id}"`` (see :func:`response_key`) to
+    tutor responses. A turn is judged only when both a judge and a response
+    exist; everything else is reported as pending so the deterministic result
+    is never silently presented as a quality pass.
     """
     cases = load_socratic_cases(Path(datasets_dir) / "socratic.json")
     summary = SocraticEvalSummary(
@@ -70,20 +91,22 @@ def run_socratic_eval(
         total_turns=sum(len(case.turns) for case in cases),
     )
 
-    summary.coverage_missing = check_coverage(cases)
+    coverage = check_coverage(cases)
+    summary.coverage_missing = coverage.missing_tags
+    summary.semantic_failures = coverage.invariant_errors
 
     for case in cases:
-        failures = evaluate_case(case)
-        if failures:
-            summary.deterministic_failed += len(failures)
-            summary.deterministic_failures.extend(failures)
-        else:
-            summary.deterministic_passed += len(case.turns)
-
         for turn in case.turns:
+            failures = check_turn(case.id, turn)
+            if failures:
+                summary.deterministic_failed += 1
+                summary.deterministic_failures.extend(failures)
+            else:
+                summary.deterministic_passed += 1
+
             if not turn.judged_dimensions:
                 continue
-            response = (responses or {}).get(turn.id)
+            response = (responses or {}).get(response_key(case.id, turn.id))
             if judge is None or response is None:
                 summary.judged_pending += len(turn.judged_dimensions)
                 continue
@@ -119,6 +142,12 @@ def write_socratic_report(
     report_path = Path(report_dir)
     report_path.mkdir(parents=True, exist_ok=True)
     filepath = report_path / "socratic_report.json"
-    with open(filepath, "w") as handle:
-        json.dump(summary.model_dump(), handle, indent=2)
+    payload = summary.model_dump()
+    # Properties are not part of model_dump; write the verdict explicitly so
+    # "deterministic pass, quality pending" cannot be read as a full pass.
+    payload["deterministic_ok"] = summary.deterministic_ok
+    payload["quality_ok"] = summary.quality_ok
+    payload["verdict"] = summary.verdict
+    with open(filepath, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2, ensure_ascii=False)
     return filepath

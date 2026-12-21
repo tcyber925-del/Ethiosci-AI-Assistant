@@ -104,6 +104,8 @@ Read the relevant file before working in that area:
 | `.opencode/rules/gotchas.md` | Debugging, unfamiliar modules, unexpected behavior |
 | `.opencode/rules/ingestion.md` | PDF ingestion, OCR, vector store |
 | `.opencode/rules/testing.md` | Test commands, mocking patterns, test architecture |
+| `.opencode/rules/socratic-evaluation.md` | Socratic-first eval set, deterministic scorer, optional model judge |
+| `evaluation/socratic/` | Socratic eval schema, runner and scorer (`docs/socratic-evaluation.md`) |
 | `src/evaluation/langsmith/` | LangSmith datasets, offline eval CLI (`ethiosci-langsmith`), online feedback posting |
 | `src/observability/langsmith.py` | LangSmith client setup, sampling, run-id capture, feedback |
 

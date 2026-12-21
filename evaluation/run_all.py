@@ -49,9 +49,7 @@ BENCHMARK_CATEGORIES = [
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Agent & Integration Evaluation Framework CLI"
-    )
+    parser = argparse.ArgumentParser(description="Agent & Integration Evaluation Framework CLI")
     # Agent evaluation flags (PRD-010A)
     parser.add_argument("--all", action="store_true", help="Run all evaluations")
     parser.add_argument("--planner", action="store_true", help="Evaluate Planner Agent")
@@ -73,7 +71,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     # Certification flag (PRD-010C)
     parser.add_argument("--certify", action="store_true", help="Run release certification check")
     # Production readiness flags (PRD-010D)
-    parser.add_argument("--production", action="store_true", help="Run all production readiness checks")
+    parser.add_argument(
+        "--production", action="store_true", help="Run all production readiness checks"
+    )
     # Socratic-first baseline (deterministic; model-judged checks are opt-in)
     parser.add_argument(
         "--socratic",
@@ -99,20 +99,41 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
-    has_agent_flags = any([
-        args.planner, args.rewriter, args.fanout, args.evidence,
-        args.context, args.loop, args.tutor,
-    ])
-    has_integration_flags = any([
-        args.contracts, args.journeys, args.workflows, args.integration,
-    ])
-    has_benchmark_flags = any([
-        args.benchmarks,
-        *[getattr(args, cat, False) for cat in BENCHMARK_CATEGORIES],
-    ])
+    has_agent_flags = any(
+        [
+            args.planner,
+            args.rewriter,
+            args.fanout,
+            args.evidence,
+            args.context,
+            args.loop,
+            args.tutor,
+        ]
+    )
+    has_integration_flags = any(
+        [
+            args.contracts,
+            args.journeys,
+            args.workflows,
+            args.integration,
+        ]
+    )
+    has_benchmark_flags = any(
+        [
+            args.benchmarks,
+            *[getattr(args, cat, False) for cat in BENCHMARK_CATEGORIES],
+        ]
+    )
     has_production_flags = args.production
     has_socratic_flag = args.socratic
-    has_any_flag = has_agent_flags or has_integration_flags or has_benchmark_flags or has_production_flags or has_socratic_flag or args.certify
+    has_any_flag = (
+        has_agent_flags
+        or has_integration_flags
+        or has_benchmark_flags
+        or has_production_flags
+        or has_socratic_flag
+        or args.certify
+    )
 
     if not has_any_flag:
         args.all = True
@@ -121,9 +142,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _resolve_components(args: argparse.Namespace) -> list[ComponentType]:
-    if args.all and not any([
-        args.contracts, args.journeys, args.workflows, args.integration,
-    ]):
+    if args.all and not any(
+        [
+            args.contracts,
+            args.journeys,
+            args.workflows,
+            args.integration,
+        ]
+    ):
         return list(ComponentType)
     components: list[ComponentType] = []
     mapping = {
@@ -150,7 +176,9 @@ def _resolve_benchmark_categories(args: argparse.Namespace) -> list[str]:
 def _run_integration_pytest(target_dir: str) -> dict:
     result = subprocess.run(
         [sys.executable, "-m", "pytest", target_dir, "-v", "--tb=short"],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
     return {
         "passed": "passed" in result.stderr or "passed" in result.stdout,
@@ -181,10 +209,7 @@ def _save_baseline(summary, regression_dir: str) -> None:
 
     baseline = {
         "generated_at": __import__("datetime").datetime.now().isoformat(),
-        "components": {
-            ct: {"score": score}
-            for ct, score in summary.component_scores.items()
-        },
+        "components": {ct: {"score": score} for ct, score in summary.component_scores.items()},
     }
     with open(baseline_path, "w") as f:
         json.dump(baseline, f, indent=2)
@@ -292,7 +317,10 @@ def run_benchmarks(args: argparse.Namespace) -> int:
     for cat, result in suite_results.items():
         logger.info(
             "%s: %d/%d passed (%.3f)",
-            cat, result.passed, result.total, result.avg_score,
+            cat,
+            result.passed,
+            result.total,
+            result.avg_score,
         )
 
     return 0 if overall_passed else 1
@@ -330,12 +358,15 @@ def run_certification(args: argparse.Namespace) -> int:
     if cert_result.passed:
         logger.info(
             "Certification: %s (level=%s, score=%.3f)",
-            "PASSED", cert_result.level, cert_result.score,
+            "PASSED",
+            cert_result.level,
+            cert_result.score,
         )
     else:
         logger.error(
             "Certification: FAILED (score=%.3f, failures=%s)",
-            cert_result.score, cert_result.failures,
+            cert_result.score,
+            cert_result.failures,
         )
 
     return 0 if cert_result.passed else 1
@@ -356,7 +387,9 @@ def run_production_checks(args: argparse.Namespace) -> int:
 
     for cat, info in sorted(results.items()):
         status = "PASS" if info["passed"] == info["total"] else "FAIL"
-        logger.info("[%s] %s: %d/%d (score=%.3f)", status, cat, info["passed"], info["total"], info["score"])
+        logger.info(
+            "[%s] %s: %d/%d (score=%.3f)", status, cat, info["passed"], info["total"], info["score"]
+        )
 
     if threshold_failures:
         for f in threshold_failures:
@@ -373,21 +406,28 @@ def run_socratic_checks(args: argparse.Namespace) -> int:
     report_path = write_socratic_report(summary, args.report_dir)
 
     logger.info(
-        "Socratic deterministic: %d/%d turns passed | coverage missing: %d | judged pending: %d",
+        "Socratic deterministic: %d/%d turns passed | missing tags: %d | "
+        "dataset errors: %d | judged pending: %d | verdict: %s",
         summary.deterministic_passed,
         summary.total_turns,
         len(summary.coverage_missing),
+        len(summary.semantic_failures),
         summary.judged_pending,
+        summary.verdict,
     )
     for failure in summary.deterministic_failures[:10]:
         logger.error("Socratic contract failure: %s", failure)
     for missing in summary.coverage_missing:
-        logger.error("Socratic coverage missing: %s", missing)
+        logger.error("Socratic coverage missing tag: %s", missing)
+    for error in summary.semantic_failures:
+        logger.error("Socratic dataset invariant error: %s", error)
     logger.info("Socratic report written to %s", report_path.resolve())
     logger.info(
         "Model-judged checks are non-deterministic and opt-in; see docs/socratic-evaluation.md"
     )
-    return 0 if summary.passed else 1
+    # Quality judging is opt-in, so the CLI gate is the deterministic layer;
+    # the report verdict still distinguishes it from a full quality pass.
+    return 0 if summary.deterministic_ok else 1
 
 
 async def main(argv: list[str] | None = None) -> int:
@@ -396,8 +436,10 @@ async def main(argv: list[str] | None = None) -> int:
     agent_exit = await run_agent_evaluation(args)
     integration_exit = run_integration_tests(args)
 
-    if args.all or args.benchmarks or any(
-        getattr(args, cat, False) for cat in BENCHMARK_CATEGORIES
+    if (
+        args.all
+        or args.benchmarks
+        or any(getattr(args, cat, False) for cat in BENCHMARK_CATEGORIES)
     ):
         benchmark_exit = run_benchmarks(args)
     else:
@@ -418,7 +460,9 @@ async def main(argv: list[str] | None = None) -> int:
     else:
         socratic_exit = 0
 
-    return max(agent_exit, integration_exit, benchmark_exit, certify_exit, production_exit, socratic_exit)
+    return max(
+        agent_exit, integration_exit, benchmark_exit, certify_exit, production_exit, socratic_exit
+    )
 
 
 if __name__ == "__main__":

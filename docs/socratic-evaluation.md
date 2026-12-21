@@ -27,11 +27,21 @@ The evaluation set is `evaluation/datasets/socratic.json` (schema in
 - escalating hints (1 -> 2 -> 3) and an eventual worked explanation;
 - a topic switch, a follow-up in the new topic, and a return to the first topic;
 - curriculum evidence present and absent;
-- English and Amharic.
+- English and Amharic;
+- at least one case in each product subject (biology, chemistry, physics,
+  mathematics), Grades 7-12.
 
-Every required scenario is a tag, and `check_coverage()` fails if a tag
-disappears or a case contradicts its tag (for example `evidence_absent` with
-evidence items).
+Every required scenario is a tag. `check_coverage()` returns a
+`CoverageReport` with two separate lists:
+
+- `missing_tags` - a required scenario tag disappeared from the set;
+- `invariant_errors` - the set contradicts itself: duplicate case or globally
+  duplicate turn ids, a case contradicting its tag (for example
+  `evidence_absent` with evidence items), an unknown judged dimension, or a
+  subject/grade outside the product scope.
+
+The runner puts `missing_tags` in `coverage_missing` and `invariant_errors` in
+`semantic_failures`, and the CLI logs them under different labels.
 
 ## Deterministic vs model-judged
 
@@ -60,19 +70,39 @@ pytest tests/socratic tests/evaluation/test_socratic_eval.py -v
 ```
 
 Model-judged checks are invoked from Python with a judge callable and tutor
-responses keyed by turn id:
+responses keyed by `f"{case_id}/{turn_id}"` (`response_key()`), because turn ids
+are only guaranteed to be unique within a case:
 
 ```python
-from evaluation.socratic import run_socratic_eval
+from evaluation.socratic import response_key, run_socratic_eval
 
 summary = run_socratic_eval(
     judge=lambda prompt: {"scores": {"correctness": 0.9}, "rationale": "..."},
-    responses={"initial": "What do you already know about ...?"},
+    responses={response_key("soc-photosynthesis-en", "initial"): "What do you already know about ...?"},
 )
 ```
 
-Any judged dimension without a response is reported as `judged_pending`, so a
-deterministic pass is never presented as a quality pass.
+The judge reply is untrusted. `_parse_judge_output()` validates its shape, so a
+list, a scalar, `{"scores": null}` or a non-numeric score becomes "nothing
+parsed" instead of an exception; those dimensions are reported as pending.
+
+A deterministic pass is never presented as a quality pass. The summary keeps
+them separate:
+
+- `deterministic_ok` - every turn passed and there are no coverage or dataset
+  invariant errors;
+- `quality_ok` - every judged dimension was actually judged and passed;
+- `passed` - both of the above;
+- `verdict` - `"passed"`, `"deterministic_pass_quality_pending"` or `"failed"`,
+  written into `evaluation/reports/socratic_report.json`.
+
+With no judge configured, `verdict` is `deterministic_pass_quality_pending` and
+`passed` is `False`. The CLI exits on `deterministic_ok` because quality
+judging is opt-in.
+
+Per-turn accounting counts each turn once: `deterministic_passed +
+deterministic_failed == total_turns`, even when one turn in a case fails while
+another passes. Failure details are kept in `deterministic_failures`.
 
 ## When the default changes
 
@@ -93,7 +123,8 @@ On a checkout without the policy module it pins the shipped `False` default at
 the same entry points. A change to the default therefore has to be a deliberate
 policy change, not a silent flip.
 
-`socratic_mode` values in the evaluation dataset are explicit per turn except
-where a turn exercises the omitted-mode path (`null` + `reveal_answer`, which
-must resolve to direct explanation under either default). Revisit them only if
-a turn's intent changes.
+`SocraticTurn.socratic_mode` defaults to `None` ("omitted, resolved by
+policy"), matching `TutorRequest`. Values in the evaluation dataset are
+explicit per turn except where a turn exercises the omitted-mode path (`null` +
+`reveal_answer`, which must resolve to direct explanation under either
+default). Revisit them only if a turn's intent changes.
