@@ -2,8 +2,10 @@
 
 Regression tests and a compact, version-controlled evaluation set for
 Socratic-first tutoring (issue #133). The product direction is Socratic-first
-(#131), but the shipped default is still direct-answer; the tests pin whichever
-contract is shipped so a silent flip in either direction fails.
+(#131). `tests/socratic/test_mode_selection.py` derives its expectations from
+`src.schemas.conversation.SOCRATIC_FIRST_DEFAULT` when that policy module is
+present, and otherwise pins the currently shipped direct-answer default, so the
+tests pass whichever of #131/#133 merges first and still fail on a silent flip.
 
 ## What is covered
 
@@ -11,7 +13,7 @@ Deterministic tests live in `tests/socratic/`:
 
 | File | Covers |
 |------|--------|
-| `test_mode_selection.py` | Default mode pin, explicit Socratic override, hint-triggered Socratic mode, strategy priority order |
+| `test_mode_selection.py` | Policy-derived default guard, explicit Socratic/direct overrides, hint-triggered Socratic mode, strategy priority order |
 | `test_prompt_paths.py` | Graph tutor (`TutorNode`) and agent tutor (`TutorSynthesisAgent`): prompt selection, hint levels 1-3, unknown hint level, reveal-answer precedence, Socratic state injection, memory precedence, evidence present/absent, English/Amharic, misconception detection |
 | `test_state_and_misconception.py` | `SocraticManager` round-trip, partial updates, topic isolation, topic switch, clear-one-topic, context formatting, misconception detection in both tutor paths |
 
@@ -74,8 +76,21 @@ deterministic pass is never presented as a quality pass.
 
 ## When the default changes
 
-`tests/socratic/test_mode_selection.py` has one constant,
-`EXPECTED_DEFAULT_SOCRATIC_MODE`, plus a direct-explanation expectation. When
-#131 lands, flip the constant and update the strategy expectation in the same
-commit; the test then guards against reverting to direct-answer mode. Update the
-`socratic_mode` values in the dataset if the default changes what a turn means.
+`tests/socratic/test_mode_selection.py` has no hardcoded default. When
+`src.schemas.conversation.SOCRATIC_FIRST_DEFAULT` is importable (#131), it
+expects:
+
+- `TutorRequest(...).socratic_mode is None` (omitted means "no preference");
+- `AgentState`, `run_graph` and `TutorAgent.answer` defaults equal to
+  `SOCRATIC_FIRST_DEFAULT`;
+- `resolve_socratic_mode(None)` equals the policy default;
+- an explicit `False` still selects direct explanation and `reveal_answer`
+  still forces direct explanation.
+
+On a checkout without the policy module it pins the shipped `False` default at
+the same entry points. A change to the default therefore has to be a deliberate
+policy change, not a silent flip.
+
+`socratic_mode` values in the evaluation dataset are explicit per turn, so they
+keep meaning the same thing under either default; revisit them only if a turn is
+meant to exercise the omitted-mode path.

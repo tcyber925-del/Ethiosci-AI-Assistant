@@ -1,10 +1,12 @@
 """Contract tests for Socratic mode selection.
 
-The product direction is Socratic-first (see #131), but the currently shipped
-default is direct-answer. ``EXPECTED_DEFAULT_SOCRATIC_MODE`` pins whichever
-contract is shipped so that a silent flip in *either* direction fails here:
-when #131 lands, update this constant and the direct-explanation expectation
-below in the same commit.
+The product direction is Socratic-first (see #131). To stay merge-order safe,
+this file derives its expectations from ``src.schemas.conversation`` when that
+policy module is present (PR #137): an omitted ``socratic_mode`` means "no
+preference" and resolves to ``SOCRATIC_FIRST_DEFAULT``, while an explicit
+``False`` keeps direct explanation. On a checkout without the policy module,
+the currently shipped direct-answer default is pinned instead so a silent flip
+in either direction still fails here.
 """
 
 import inspect
@@ -14,7 +16,21 @@ from src.agents.tutor.strategy import select_teaching_strategy
 from src.graph.state import AgentState
 from src.schemas.chat import TutorRequest
 
-EXPECTED_DEFAULT_SOCRATIC_MODE = False  # flip with #131
+try:  # #131 / PR #137 introduces the single source of truth.
+    from src.schemas.conversation import SOCRATIC_FIRST_DEFAULT
+    from src.schemas.conversation import resolve_socratic_mode as _resolve_socratic_mode
+except ImportError:  # pragma: no cover - exercised on pre-#131 checkouts
+    SOCRATIC_FIRST_DEFAULT = False
+    _resolve_socratic_mode = None
+
+HAS_SOCRATIC_POLICY = _resolve_socratic_mode is not None
+EXPECTED_POLICY_DEFAULT = SOCRATIC_FIRST_DEFAULT
+
+
+def _policy_default() -> bool:
+    if _resolve_socratic_mode is not None:
+        return _resolve_socratic_mode(None)
+    return EXPECTED_POLICY_DEFAULT
 
 
 def _strategy(
@@ -38,18 +54,23 @@ def _strategy(
 
 def test_default_socratic_mode_is_pinned():
     """Every tutoring entry point shares one explicit default."""
-    assert AgentState().socratic_mode is EXPECTED_DEFAULT_SOCRATIC_MODE
-    assert TutorRequest(question="What is a cell?").socratic_mode is EXPECTED_DEFAULT_SOCRATIC_MODE
+    request = TutorRequest(question="What is a cell?")
+    assert AgentState().socratic_mode == EXPECTED_POLICY_DEFAULT
+    if HAS_SOCRATIC_POLICY:
+        # Omitted means "no preference"; the policy resolves it later.
+        assert request.socratic_mode is None
+    else:
+        assert request.socratic_mode is False
 
     from src.agents.tutor_agent import TutorAgent
 
     agent_default = inspect.signature(TutorAgent.answer).parameters["socratic_mode"].default
-    assert agent_default is EXPECTED_DEFAULT_SOCRATIC_MODE
+    assert agent_default == EXPECTED_POLICY_DEFAULT
 
     from src.graph.orchestrator import run_graph
 
     graph_default = inspect.signature(run_graph).parameters["socratic_mode"].default
-    assert graph_default is EXPECTED_DEFAULT_SOCRATIC_MODE
+    assert graph_default == EXPECTED_POLICY_DEFAULT
 
 
 def test_default_hint_and_reveal_are_off():
@@ -62,16 +83,41 @@ def test_default_hint_and_reveal_are_off():
     assert request.reveal_answer is False
 
 
-def test_default_factual_question_uses_direct_explanation():
-    """Until #131 flips the default, an ordinary factual question is direct."""
-    assert _strategy(user_message="What is osmosis?") == TeachingStrategy.DIRECT_EXPLANATION
+def test_omitted_mode_resolves_to_policy_default():
+    """An ordinary question follows the policy default, not a stale literal."""
+    mode = _policy_default()
+    expected = TeachingStrategy.SOCRATIC if mode else TeachingStrategy.DIRECT_EXPLANATION
+
+    assert _strategy(user_message="What is osmosis?", socratic_mode=mode) == expected
+    if HAS_SOCRATIC_POLICY:
+        request = TutorRequest(question="What is osmosis?")
+        assert request.socratic_mode is None
+        assert _resolve_socratic_mode(request.socratic_mode) is EXPECTED_POLICY_DEFAULT
 
 
-def test_default_mode_and_strategy_agree():
-    """A partial flip (default changes but strategy does not) must fail."""
-    default = AgentState().socratic_mode
-    expected = TeachingStrategy.SOCRATIC if default else TeachingStrategy.DIRECT_EXPLANATION
-    assert _strategy(user_message="What is osmosis?", socratic_mode=default) == expected
+def test_explicit_false_stays_direct():
+    """An explicit opt-out must not be swallowed by a Socratic-first default."""
+    assert (
+        _strategy(user_message="What is osmosis?", socratic_mode=False)
+        == TeachingStrategy.DIRECT_EXPLANATION
+    )
+    if HAS_SOCRATIC_POLICY:
+        assert _resolve_socratic_mode(False) is False
+
+
+def test_explicit_true_stays_socratic():
+    assert (
+        _strategy(user_message="What is osmosis?", socratic_mode=True) == TeachingStrategy.SOCRATIC
+    )
+    if HAS_SOCRATIC_POLICY:
+        assert _resolve_socratic_mode(True) is True
+
+
+def test_reveal_answer_forces_direct_policy():
+    if not HAS_SOCRATIC_POLICY:
+        return
+    assert _resolve_socratic_mode(None, reveal_answer=True) is False
+    assert _resolve_socratic_mode(True, reveal_answer=True) is False
 
 
 def test_explicit_socratic_override_wins_over_every_other_signal():
