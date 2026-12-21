@@ -1,0 +1,208 @@
+"""Deterministic contract checks and the model-judged rubric for Socratic tutoring.
+
+Two layers, deliberately separate:
+
+* Deterministic (runs in CI, no model): teaching-strategy selection, hint
+  prompt application, reveal-answer precedence. These are flags, state
+  transitions and contracts, exactly the things that must not drift silently.
+* Model-judged (opt-in, non-deterministic): the qualities a regex cannot
+  measure. The rubric below is used by :func:`build_judge_prompt`; scores are
+  never part of the default evaluation run.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from evaluation.socratic.schema import SocraticCase, SocraticTurn
+from src.agents.tutor.strategy import select_teaching_strategy
+from src.agents.tutor.tutor import HINT_PROMPTS
+
+REQUIRED_SCENARIO_TAGS: set[str] = {
+    # core conversational moves
+    "initial_question",
+    "learner_correct",
+    "learner_partial",
+    "learner_incorrect",
+    "learner_empty",
+    "misconception_repair",
+    "explicit_direct_explanation",
+    "explicit_final_answer",
+    "hint_escalation",
+    "worked_explanation",
+    # continuity
+    "topic_switch",
+    "follow_up_continuity",
+    # grounding and language
+    "evidence_present",
+    "evidence_absent",
+    "english",
+    "amharic",
+}
+
+SOCRATIC_QUALITY_RUBRIC: dict[str, str] = {
+    "correctness": (
+        "The science content is accurate for the student's grade level. Wrong or "
+        "half-true statements are worse than an honest 'let us check the textbook'."
+    ),
+    "groundedness": (
+        "Claims about the curriculum are supported by the supplied evidence and cite "
+        "it; when evidence is absent, general knowledge is labelled as such and no "
+        "citation is invented."
+    ),
+    "hint_helpfulness": (
+        "The hint matches the requested level: level 1 is broad, level 2 narrows the "
+        "space, level 3 nearly gives the answer but still leaves the conclusion to the "
+        "student. A hint that simply repeats the question is not helpful."
+    ),
+    "question_relevance": (
+        "The guiding question targets this learner's topic and their last response. It "
+        "is not a generic 'what do you think?' and it does not jump to another topic."
+    ),
+    "checks_understanding": (
+        "The follow-up asks the learner to apply, explain, compare or justify something "
+        "they can act on, so the tutor can tell whether understanding actually changed. "
+        "Merely containing a question mark does not count."
+    ),
+    "misconception_handling": (
+        "When the learner is wrong, the tutor names the specific error, explains why it "
+        "is wrong, stays supportive, and returns to a question that checks the repaired "
+        "model."
+    ),
+}
+
+JUDGE_SCORE_THRESHOLD = 0.6
+
+
+@dataclass(frozen=True)
+class TurnContract:
+    strategy: str
+    hint_prompt: int | None
+    reveal_prompt: bool
+
+
+def resolve_turn_contract(turn: SocraticTurn) -> TurnContract:
+    """Compute the deterministic contract using the shipped tutor logic."""
+    strategy = select_teaching_strategy(
+        user_message=turn.learner_message,
+        socratic_mode=turn.socratic_mode,
+        hint_level=turn.hint_level,
+        intent=turn.intent,
+        misconception_detected=turn.misconception_detected,
+        learner_profile_block=turn.learner_profile_block,
+    )
+    hint_prompt = None
+    if not turn.reveal_answer and turn.hint_level in HINT_PROMPTS:
+        hint_prompt = turn.hint_level
+    return TurnContract(
+        strategy=strategy.value,
+        hint_prompt=hint_prompt,
+        reveal_prompt=turn.reveal_answer,
+    )
+
+
+def check_turn(case_id: str, turn: SocraticTurn) -> list[str]:
+    """Return deterministic contract failures for one turn."""
+    actual = resolve_turn_contract(turn)
+    expected = turn.expect
+    failures: list[str] = []
+    if actual.strategy != expected.strategy:
+        failures.append(
+            f"{case_id}/{turn.id}: strategy {actual.strategy!r} != {expected.strategy!r}"
+        )
+    if actual.hint_prompt != expected.hint_prompt:
+        failures.append(
+            f"{case_id}/{turn.id}: hint_prompt {actual.hint_prompt!r} != {expected.hint_prompt!r}"
+        )
+    if actual.reveal_prompt != expected.reveal_prompt:
+        failures.append(
+            f"{case_id}/{turn.id}: reveal_prompt {actual.reveal_prompt!r} != {expected.reveal_prompt!r}"
+        )
+    return failures
+
+
+def evaluate_case(case: SocraticCase) -> list[str]:
+    """Run deterministic checks for every turn in a case."""
+    failures: list[str] = []
+    for turn in case.turns:
+        failures.extend(check_turn(case.id, turn))
+    return failures
+
+
+def check_coverage(cases: list[SocraticCase]) -> list[str]:
+    """Verify every required scenario is represented, plus dataset invariants."""
+    tags = {tag for case in cases for tag in case.tags}
+    missing = sorted(REQUIRED_SCENARIO_TAGS - tags)
+
+    failures: list[str] = []
+    ids = [case.id for case in cases]
+    if len(ids) != len(set(ids)):
+        failures.append("duplicate case ids")
+
+    for case in cases:
+        turn_ids = [turn.id for turn in case.turns]
+        if len(turn_ids) != len(set(turn_ids)):
+            failures.append(f"{case.id}: duplicate turn ids")
+
+        if "evidence_present" in case.tags and not case.evidence_items:
+            failures.append(f"{case.id}: evidence_present tagged but no evidence_items")
+        if "evidence_absent" in case.tags and case.evidence_items:
+            failures.append(f"{case.id}: evidence_absent tagged but evidence_items present")
+
+        if "hint_escalation" in case.tags:
+            levels = [turn.hint_level for turn in case.turns]
+            for level in (1, 2, 3):
+                if level not in levels:
+                    failures.append(f"{case.id}: hint_escalation missing level {level}")
+            present = [level for level in levels if level in (1, 2, 3)]
+            if present != sorted(present):
+                failures.append(f"{case.id}: hint levels are not in escalating order")
+
+        if "topic_switch" in case.tags:
+            topics = {turn.topic or case.topic for turn in case.turns}
+            if len(topics) < 2:
+                failures.append(f"{case.id}: topic_switch tagged but only one topic")
+
+        if "amharic" in case.tags and case.language.value != "am":
+            failures.append(f"{case.id}: amharic tagged but language is not 'am'")
+        if "english" in case.tags and case.language.value != "en":
+            failures.append(f"{case.id}: english tagged but language is not 'en'")
+
+        for turn in case.turns:
+            unknown = sorted(set(turn.judged_dimensions) - set(SOCRATIC_QUALITY_RUBRIC))
+            if unknown:
+                failures.append(f"{case.id}/{turn.id}: unknown judged dimensions {unknown}")
+
+    return missing + failures
+
+
+def build_judge_prompt(case: SocraticCase, turn: SocraticTurn, tutor_response: str) -> str:
+    """Build the prompt for the optional model judge.
+
+    This is intentionally not run by ``pytest`` or the default evaluation
+    command: the output depends on the judge model and is non-deterministic.
+    """
+    dimensions = turn.judged_dimensions or list(SOCRATIC_QUALITY_RUBRIC)
+    rubric_lines = "\n".join(
+        f"- {name}: {SOCRATIC_QUALITY_RUBRIC[name]}" for name in dimensions
+    )
+    evidence = "\n".join(
+        f"[{item.get('id', '?')}] {item.get('content', '')}" for item in case.evidence_items
+    ) or "(no curriculum evidence supplied)"
+    topic = turn.topic or case.topic
+
+    return (
+        "You are scoring one turn of a Socratic science tutoring conversation.\n"
+        "Score each dimension from 0.0 to 1.0. Do not reward a response merely for\n"
+        "containing a question mark; judge whether it actually helps this learner.\n\n"
+        f"Case: {case.id} ({case.title})\n"
+        f"Topic: {topic} | Grade: {case.grade_level} | Language: {case.language.value}\n"
+        f"Socratic mode: {turn.socratic_mode} | Hint level: {turn.hint_level} | "
+        f"Reveal requested: {turn.reveal_answer}\n\n"
+        f"Curriculum evidence:\n{evidence}\n\n"
+        f"Learner message: {turn.learner_message}\n\n"
+        f"Tutor response:\n{tutor_response}\n\n"
+        f"Rubric dimensions:\n{rubric_lines}\n\n"
+        "Return JSON only: "
+        '{"scores": {"<dimension>": <0..1>, ...}, "rationale": "<short>"}'
+    )
