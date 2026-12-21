@@ -31,7 +31,9 @@ class SocraticTurn(BaseModel):
     id: str
     learner_message: str
     topic: str | None = None
-    socratic_mode: bool = True
+    # True/False is an explicit client choice; None means "omitted" and is
+    # resolved by the policy default when #131 is present.
+    socratic_mode: bool | None = True
     hint_level: int = 0
     reveal_answer: bool = False
     intent: str = "tutor"

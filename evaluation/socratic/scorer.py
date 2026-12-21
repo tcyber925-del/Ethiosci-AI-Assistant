@@ -18,6 +18,11 @@ from evaluation.socratic.schema import SocraticCase, SocraticTurn
 from src.agents.tutor.strategy import select_teaching_strategy
 from src.agents.tutor.tutor import HINT_PROMPTS
 
+try:  # #131 / PR #137 introduces the single source of truth.
+    from src.schemas.conversation import resolve_socratic_mode as _resolve_socratic_mode
+except ImportError:  # pragma: no cover - exercised on pre-#131 checkouts
+    _resolve_socratic_mode = None
+
 REQUIRED_SCENARIO_TAGS: set[str] = {
     # core conversational moves
     "initial_question",
@@ -74,6 +79,18 @@ SOCRATIC_QUALITY_RUBRIC: dict[str, str] = {
 JUDGE_SCORE_THRESHOLD = 0.6
 
 
+def resolve_effective_socratic_mode(turn: SocraticTurn) -> bool:
+    """Resolve a turn's mode the way the shared tutoring contract does.
+
+    Before #131 there is no policy module and the shipped bool default is used
+    as-is. Once the policy exists, ``reveal_answer`` forces direct mode exactly
+    as it does in the API/graph.
+    """
+    if _resolve_socratic_mode is not None:
+        return _resolve_socratic_mode(turn.socratic_mode, reveal_answer=turn.reveal_answer)
+    return bool(turn.socratic_mode)
+
+
 @dataclass(frozen=True)
 class TurnContract:
     strategy: str
@@ -85,7 +102,7 @@ def resolve_turn_contract(turn: SocraticTurn) -> TurnContract:
     """Compute the deterministic contract using the shipped tutor logic."""
     strategy = select_teaching_strategy(
         user_message=turn.learner_message,
-        socratic_mode=turn.socratic_mode,
+        socratic_mode=resolve_effective_socratic_mode(turn),
         hint_level=turn.hint_level,
         intent=turn.intent,
         misconception_detected=turn.misconception_detected,

@@ -183,10 +183,9 @@
       {
         "id": "explicit-final",
         "learner_message": "Give me the final answer.",
-        "socratic_mode": true,
-        "hint_level": 2,
+        "socratic_mode": null,
         "reveal_answer": true,
-        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": true },
+        "expect": { "strategy": "direct_explanation", "hint_prompt": null, "reveal_prompt": true },
         "judged_dimensions": ["correctness", "groundedness"]
       }
     ]

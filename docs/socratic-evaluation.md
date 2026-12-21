@@ -38,10 +38,10 @@ evidence items).
 The run has two deliberately separate layers:
 
 1. **Deterministic** (runs in CI, no model): `evaluation/socratic/scorer.py`
-   resolves each turn through the real `select_teaching_strategy()` and the real
-   hint-prompt table, then compares strategy, applied hint level and
-   reveal-answer precedence with the dataset expectation. These are flags,
-   state transitions and contracts.
+   resolves each turn through the shared mode policy when it exists (#131),
+   then the real `select_teaching_strategy()` and the real hint-prompt table,
+   and compares strategy, applied hint level and reveal-answer precedence with
+   the dataset expectation. These are flags, state transitions and contracts.
 2. **Model-judged** (opt-in, non-deterministic): the rubric in
    `SOCRATIC_QUALITY_RUBRIC` scores correctness, groundedness, hint helpfulness,
    question relevance, whether the follow-up checks understanding, and
@@ -83,7 +83,9 @@ expects:
 - `TutorRequest(...).socratic_mode is None` (omitted means "no preference");
 - `AgentState`, `run_graph` and `TutorAgent.answer` defaults equal to
   `SOCRATIC_FIRST_DEFAULT`;
-- `resolve_socratic_mode(None)` equals the policy default;
+- `resolve_socratic_mode(None)` equals the policy default, with an explicit
+  assertion that it is `True` while Socratic-first is the policy (so changing
+  the constant itself cannot silently weaken the guard);
 - an explicit `False` still selects direct explanation and `reveal_answer`
   still forces direct explanation.
 
@@ -91,6 +93,7 @@ On a checkout without the policy module it pins the shipped `False` default at
 the same entry points. A change to the default therefore has to be a deliberate
 policy change, not a silent flip.
 
-`socratic_mode` values in the evaluation dataset are explicit per turn, so they
-keep meaning the same thing under either default; revisit them only if a turn is
-meant to exercise the omitted-mode path.
+`socratic_mode` values in the evaluation dataset are explicit per turn except
+where a turn exercises the omitted-mode path (`null` + `reveal_answer`, which
+must resolve to direct explanation under either default). Revisit them only if
+a turn's intent changes.

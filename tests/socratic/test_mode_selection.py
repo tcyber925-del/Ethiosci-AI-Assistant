@@ -120,6 +120,19 @@ def test_reveal_answer_forces_direct_policy():
     assert _resolve_socratic_mode(True, reveal_answer=True) is False
 
 
+def test_socratic_policy_is_actually_socratic_first():
+    """Do not let the guard derive its expectation from a changed constant."""
+    if not HAS_SOCRATIC_POLICY:
+        return
+    assert SOCRATIC_FIRST_DEFAULT is True
+    assert _resolve_socratic_mode(None) is True
+    assert _resolve_socratic_mode(False) is False
+    assert (
+        _strategy(user_message="What is osmosis?", socratic_mode=_resolve_socratic_mode(False))
+        == TeachingStrategy.DIRECT_EXPLANATION
+    )
+
+
 def test_explicit_socratic_override_wins_over_every_other_signal():
     assert (
         _strategy(
