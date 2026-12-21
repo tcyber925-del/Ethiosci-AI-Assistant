@@ -244,7 +244,7 @@ async def test_agent_hint_prompts_escalate(level):
 
 
 @pytest.mark.asyncio
-async def test_agent_reveal_overrides_hint_prompt_but_keeps_strategy():
+async def test_agent_reveal_overrides_hint_prompt_and_selects_direct_explanation():
     router = CapturingRouter()
     response = await _run_agent(router, socratic_mode=True, hint_level=3, reveal_answer=True)
 

@@ -83,9 +83,12 @@ _EXPLANATION_REQUEST_PATTERNS = (
 _ANSWER_REQUEST_PATTERNS = (
     r"\b(?:give|show|tell)\s+me\s+(?:the\s+)?(?:final\s+|correct\s+)?answer\b",
     r"\bwhat(?:'s|\s+is)\s+the\s+(?:final\s+|correct\s+)?answer\b",
-    r"\b(?:the\s+)?final\s+answer\b",
+    # Standalone form only: "The final answer is 42" is a declarative attempt.
+    r"^\s*(?:the\s+)?final\s+answer\s*\??\s*$",
     r"\banswer\s+it\s+for\s+me\b",
-    r"\breveal\b",
+    # Likewise, require an imperative/standalone reveal rather than any
+    # sentence that happens to contain the word.
+    r"^\s*(?:please\s+)?reveal(?:\s+(?:the\s+)?answer)?\s*\??\s*$",
 )
 
 _AFFIRMATION_PATTERNS = (
@@ -203,7 +206,12 @@ def support_step(stage: str | None) -> int:
 
 
 def escalate_stage(stage: str | None) -> str:
-    """Increase support by exactly one step, never cycling backwards."""
+    """Increase support by exactly one step, never cycling backwards.
+
+    ``CONSOLIDATED`` deliberately falls back to ``UNDERSTANDING_CHECK``: a
+    learner who needs more support after a transfer pass is checked again
+    rather than being pushed into a re-teach ladder they may not need.
+    """
     normalized = normalize_stage(stage)
     if normalized in SUPPORT_LADDER:
         index = SUPPORT_LADDER.index(normalized)

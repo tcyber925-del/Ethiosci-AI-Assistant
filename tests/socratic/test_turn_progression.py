@@ -104,6 +104,8 @@ def test_explicit_requests_are_not_treated_as_stuck(message, kind):
         "I think the answer is glucose",
         "my answer is oxygen",
         "The answer is 42",
+        "I think the final answer is glucose",
+        "The final answer is 42",
     ],
 )
 def test_declarative_attempts_are_not_answer_requests(message):
@@ -117,10 +119,23 @@ def test_declarative_attempts_are_not_answer_requests(message):
         "What is the answer?",
         "Show me the final answer",
         "Tell me the answer",
+        "Final answer?",
+        "Reveal the answer",
     ],
 )
 def test_imperative_answer_requests_are_recognized(message):
     assert classify_learner_message(message).kind == "request_answer"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "The reveal happens in the next chapter",
+        "I think the reveal is later",
+    ],
+)
+def test_declarative_reveal_is_not_an_answer_request(message):
+    assert classify_learner_message(message).kind == "attempt"
 
 
 # ---------------------------------------------------------------------------
