@@ -2,6 +2,7 @@
 
 import logging
 
+from src.agents.tutor import behavior
 from src.agents.tutor.grounding import extract_citations
 from src.agents.tutor.models import TutorResponse
 from src.agents.tutor.personalization import build_personalization_block
@@ -11,13 +12,13 @@ from src.llm.router import ModelRouter
 
 logger = logging.getLogger(__name__)
 
-HINT_PROMPTS = {
-    1: "\n\nThe student has requested a HINT (Level 1). Give a BROAD, general hint that points them in the right direction without giving away the answer.",
-    2: "\n\nThe student has requested a HINT (Level 2). Give a MORE SPECIFIC hint that narrows down the possibilities significantly.",
-    3: "\n\nThe student has requested a HINT (Level 3). Give a VERY SPECIFIC hint that leads almost directly to the answer.",
-}
-
-REVEAL_PROMPT = "\n\nThe student has requested the final answer. Provide the complete correct answer with a full explanation. Include verbatim quotes from the evidence. Cite curriculum sources when available."
+_CITATION_RULES = (
+    "Include verbatim quotes from the evidence and cite evidence IDs using [id:<evidence_id>]."
+)
+HINT_PROMPTS = behavior.HINT_PROMPTS
+REVEAL_PROMPT = behavior.support_prompt(
+    hint_level=0, reveal_answer=True, reveal_suffix=_CITATION_RULES
+)
 
 
 class TutorSynthesisAgent:
@@ -70,9 +71,13 @@ class TutorSynthesisAgent:
             system += f"\n\n## Evidence Items\n{items_text}\n\nUse the above evidence to ground your answer. Include verbatim quotes from the evidence. Cite evidence IDs using [id:<evidence_id>]."
 
         if reveal_answer:
-            system += REVEAL_PROMPT
-        elif hint_level > 0 and hint_level in HINT_PROMPTS:
-            system += HINT_PROMPTS[hint_level]
+            system += behavior.support_prompt(
+                hint_level=hint_level,
+                reveal_answer=True,
+                reveal_suffix=_CITATION_RULES,
+            )
+        elif hint_level > 0:
+            system += behavior.support_prompt(hint_level=hint_level, reveal_answer=False)
 
         if ungrounded_claims:
             system += "\n\n## Revision Feedback\n"

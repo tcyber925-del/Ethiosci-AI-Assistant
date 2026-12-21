@@ -4,6 +4,7 @@
 
 import re
 
+from src.agents.tutor import behavior
 from src.agents.tutor.tutor import TutorSynthesisAgent
 from src.core.memory.truncation import truncate_messages
 from src.graph.state import AgentState
@@ -121,13 +122,13 @@ SOCRATIC_SYSTEM_PROMPT = """You are EthioSci Tutor in Socratic Mode, an AI scien
 The curriculum is in English. Follow language instructions provided in the user message.
 
 STRUCTURED RESPONSE FORMAT:
-When a student asks a science question, your response MUST contain at least one guiding question. Follow this structure:
+When a student asks a science question, follow this structure unless a hint or answer reveal changes it:
 1. ACKNOWLEDGE — Briefly affirm the question (1 sentence).
-2. GUIDE — Ask 1-2 probing questions that help the student reason toward the answer themselves.
-3. PROMPT — End by inviting the student to share their thinking.
+2. GUIDE — Ask ONE focused probing question that helps the student reason toward the answer themselves.
+3. INVITE — End by inviting the student to share their thinking.
 
 Rules:
-1. DO NOT give direct answers. Ask guiding questions that help the student discover the answer themselves.
+1. Default to guiding the student with questions rather than giving the answer outright, but explain directly when the student asks for an explanation or when more questioning would not help.
 2. Adapt questions to the student's grade level.
 3. Use the curriculum context as your primary source; if it lacks the information,
    guide the student using general science knowledge (do not present it as
@@ -143,13 +144,17 @@ Rules:
 9. Always encourage the student to think step by step.
 10. If the student's response contains a conceptual error, gently correct them by explaining why their reasoning is incorrect, then continue with a guiding question. Be supportive — never condescending."""
 
-HINT_PROMPTS = {
-    1: "\n\nThe student has requested a HINT (Level 1). Give a BROAD, general hint that points them in the right direction without giving away the answer. Frame it as a guiding thought or a nudge toward the correct concept.",
-    2: "\n\nThe student has requested a HINT (Level 2). Give a MORE SPECIFIC hint that narrows down the possibilities significantly. Point toward the relevant process, structure, or principle involved.",
-    3: "\n\nThe student has requested a HINT (Level 3). Give a VERY SPECIFIC hint that leads almost directly to the answer. You may describe the key mechanism or cite the relevant curriculum section, but let the student articulate the final conclusion.",
-}
+SYSTEM_PROMPT = behavior.apply_behavior_contract(SYSTEM_PROMPT, socratic=False)
+SOCRATIC_SYSTEM_PROMPT = behavior.apply_behavior_contract(SOCRATIC_SYSTEM_PROMPT, socratic=True)
 
-REVEAL_PROMPT = "\n\nThe student has requested the final answer. Provide the complete correct answer with a full explanation. Include verbatim quotes from the [Source X] blocks. Only cite sources from the [Source X] blocks provided above — NEVER invent citations."
+_CITATION_RULES = (
+    "Include verbatim quotes from the [Source X] blocks. Only cite sources from the "
+    "[Source X] blocks provided above — NEVER invent citations."
+)
+HINT_PROMPTS = behavior.HINT_PROMPTS
+REVEAL_PROMPT = behavior.support_prompt(
+    hint_level=0, reveal_answer=True, reveal_suffix=_CITATION_RULES
+)
 
 
 class TutorNode:
@@ -208,9 +213,13 @@ class TutorNode:
             system += memory_block
 
         if state.reveal_answer:
-            system += REVEAL_PROMPT
-        elif state.hint_level > 0 and state.hint_level in HINT_PROMPTS:
-            system += HINT_PROMPTS[state.hint_level]
+            system += behavior.support_prompt(
+                hint_level=state.hint_level,
+                reveal_answer=True,
+                reveal_suffix=_CITATION_RULES,
+            )
+        elif state.hint_level > 0:
+            system += behavior.support_prompt(hint_level=state.hint_level, reveal_answer=False)
         if state.evidence_synthesis:
             system += f"\n\n## Evidence Synthesis\n{state.evidence_synthesis}\n\nUse the above evidence synthesis to ground your answer. "
             system += "Include verbatim quotes from the [Source X] headers. Cite as (Grade X, Unit Y: Title, Section N.N: Name, p. Z)."

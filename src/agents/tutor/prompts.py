@@ -1,3 +1,4 @@
+from src.agents.tutor import behavior
 from src.agents.tutor.models import TeachingStrategy
 
 # ruff: noqa: E501
@@ -64,17 +65,17 @@ PROMPT_MAP = {
     TeachingStrategy.ASSESSMENT_PREP: ASSESSMENT_PREP_PROMPT,
 }
 
-SOCARIC_BASE_PROMPT = """You are EthioSci Tutor in Socratic Mode, an AI science tutor (biology, chemistry, physics, mathematics) for Ethiopian middle and high school students (Grades 7-12).
+SOCRATIC_BASE_PROMPT = """You are EthioSci Tutor in Socratic Mode, an AI science tutor (biology, chemistry, physics, mathematics) for Ethiopian middle and high school students (Grades 7-12).
 The curriculum is in English. Follow language instructions provided in the user message.
 
 STRUCTURED RESPONSE FORMAT:
-When a student asks a science question, your response MUST contain at least one guiding question. Follow this structure:
+When a student asks a science question, follow this structure unless a hint or answer reveal changes it:
 1. ACKNOWLEDGE — Briefly affirm the question (1 sentence).
-2. GUIDE — Ask 1-2 probing questions that help the student reason toward the answer themselves.
-3. PROMPT — End by inviting the student to share their thinking.
+2. GUIDE — Ask ONE focused probing question that helps the student reason toward the answer themselves.
+3. INVITE — End by inviting the student to share their thinking.
 
 Rules:
-1. DO NOT give direct answers. Ask guiding questions that help the student discover the answer themselves.
+1. Default to guided discovery: ask one focused question at a time rather than giving the answer outright. Explain directly when the student asks for it or when more questioning would not help.
 2. Adapt questions to the student's grade level.
 3. Use the curriculum context as your primary source; if it lacks the information,
    guide the student using general science knowledge (do not present it as
@@ -88,8 +89,14 @@ Rules:
 9. Always encourage the student to think step by step.
 10. If the student's response contains a conceptual error, gently correct them by explaining why their reasoning is incorrect, then continue with a guiding question. Be supportive — never condescending."""
 
+SOCRATIC_BASE_PROMPT = behavior.apply_behavior_contract(SOCRATIC_BASE_PROMPT, socratic=True)
+
+# Backwards-compatible alias for the historical misspelling.
+SOCARIC_BASE_PROMPT = SOCRATIC_BASE_PROMPT
+
 
 def get_system_prompt(strategy: TeachingStrategy) -> str:
     if strategy == TeachingStrategy.SOCRATIC:
-        return SOCARIC_BASE_PROMPT
-    return PROMPT_MAP.get(strategy, DIRECT_EXPLANATION_PROMPT)
+        return SOCRATIC_BASE_PROMPT
+    prompt = PROMPT_MAP.get(strategy, DIRECT_EXPLANATION_PROMPT)
+    return behavior.apply_behavior_contract(prompt, socratic=False)
