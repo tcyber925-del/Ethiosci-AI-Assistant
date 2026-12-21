@@ -10,6 +10,7 @@ Usage:
     python evaluation/run_all.py --biology --chemistry
     python evaluation/run_all.py --production
     python evaluation/run_all.py --certify
+    python evaluation/run_all.py --socratic
     python evaluation/run_all.py --all --save-baseline
 """
 
@@ -73,6 +74,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--certify", action="store_true", help="Run release certification check")
     # Production readiness flags (PRD-010D)
     parser.add_argument("--production", action="store_true", help="Run all production readiness checks")
+    # Socratic-first baseline (deterministic; model-judged checks are opt-in)
+    parser.add_argument(
+        "--socratic",
+        action="store_true",
+        help="Run the Socratic-first regression/evaluation set (deterministic checks)",
+    )
     # Shared
     parser.add_argument(
         "--report-dir",
@@ -104,7 +111,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         *[getattr(args, cat, False) for cat in BENCHMARK_CATEGORIES],
     ])
     has_production_flags = args.production
-    has_any_flag = has_agent_flags or has_integration_flags or has_benchmark_flags or has_production_flags or args.certify
+    has_socratic_flag = args.socratic
+    has_any_flag = has_agent_flags or has_integration_flags or has_benchmark_flags or has_production_flags or has_socratic_flag or args.certify
 
     if not has_any_flag:
         args.all = True
@@ -357,6 +365,31 @@ def run_production_checks(args: argparse.Namespace) -> int:
     return 0 if len(threshold_failures) == 0 else 1
 
 
+def run_socratic_checks(args: argparse.Namespace) -> int:
+    """Run the deterministic Socratic-first evaluation set."""
+    from evaluation.socratic.runner import run_socratic_eval, write_socratic_report
+
+    summary = run_socratic_eval(datasets_dir="evaluation/datasets")
+    report_path = write_socratic_report(summary, args.report_dir)
+
+    logger.info(
+        "Socratic deterministic: %d/%d turns passed | coverage missing: %d | judged pending: %d",
+        summary.deterministic_passed,
+        summary.total_turns,
+        len(summary.coverage_missing),
+        summary.judged_pending,
+    )
+    for failure in summary.deterministic_failures[:10]:
+        logger.error("Socratic contract failure: %s", failure)
+    for missing in summary.coverage_missing:
+        logger.error("Socratic coverage missing: %s", missing)
+    logger.info("Socratic report written to %s", report_path.resolve())
+    logger.info(
+        "Model-judged checks are non-deterministic and opt-in; see docs/socratic-evaluation.md"
+    )
+    return 0 if summary.passed else 1
+
+
 async def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
@@ -380,7 +413,12 @@ async def main(argv: list[str] | None = None) -> int:
     else:
         production_exit = 0
 
-    return max(agent_exit, integration_exit, benchmark_exit, certify_exit, production_exit)
+    if args.all or args.socratic:
+        socratic_exit = run_socratic_checks(args)
+    else:
+        socratic_exit = 0
+
+    return max(agent_exit, integration_exit, benchmark_exit, certify_exit, production_exit, socratic_exit)
 
 
 if __name__ == "__main__":

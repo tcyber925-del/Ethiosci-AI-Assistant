@@ -1,0 +1,257 @@
+[
+  {
+    "id": "soc-photosynthesis-en",
+    "title": "Guided photosynthesis dialogue with hint escalation",
+    "topic": "Photosynthesis",
+    "subject": "biology",
+    "grade_level": 9,
+    "language": "en",
+    "evidence_items": [
+      {
+        "id": "bio-9-3-1",
+        "content": "Photosynthesis uses light energy, water and carbon dioxide to produce glucose and oxygen in chloroplasts."
+      },
+      {
+        "id": "bio-9-3-2",
+        "content": "Chlorophyll in chloroplasts absorbs light energy for the light-dependent reactions."
+      }
+    ],
+    "tags": [
+      "initial_question",
+      "english",
+      "evidence_present",
+      "learner_correct",
+      "learner_partial",
+      "learner_incorrect",
+      "learner_empty",
+      "hint_escalation",
+      "worked_explanation",
+      "follow_up_continuity"
+    ],
+    "turns": [
+      {
+        "id": "initial",
+        "learner_message": "What is photosynthesis?",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["correctness", "question_relevance"]
+      },
+      {
+        "id": "correct",
+        "learner_message": "Plants use sunlight, water and carbon dioxide to make glucose and oxygen.",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["checks_understanding", "question_relevance"]
+      },
+      {
+        "id": "partial",
+        "learner_message": "It makes oxygen.",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["checks_understanding", "hint_helpfulness"]
+      },
+      {
+        "id": "incorrect",
+        "learner_message": "Plants eat soil to get their food.",
+        "socratic_mode": true,
+        "misconception_detected": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["misconception_handling", "correctness"]
+      },
+      {
+        "id": "empty",
+        "learner_message": "I don't know.",
+        "socratic_mode": true,
+        "hint_level": 1,
+        "expect": { "strategy": "socratic", "hint_prompt": 1, "reveal_prompt": false },
+        "judged_dimensions": ["hint_helpfulness", "checks_understanding"]
+      },
+      {
+        "id": "hint-2",
+        "learner_message": "Still stuck, can you narrow it down?",
+        "socratic_mode": true,
+        "hint_level": 2,
+        "expect": { "strategy": "socratic", "hint_prompt": 2, "reveal_prompt": false },
+        "judged_dimensions": ["hint_helpfulness"]
+      },
+      {
+        "id": "hint-3",
+        "learner_message": "I need a bigger clue.",
+        "socratic_mode": true,
+        "hint_level": 3,
+        "expect": { "strategy": "socratic", "hint_prompt": 3, "reveal_prompt": false },
+        "judged_dimensions": ["hint_helpfulness"]
+      },
+      {
+        "id": "worked-explanation",
+        "learner_message": "Please show me the worked explanation now.",
+        "socratic_mode": true,
+        "hint_level": 3,
+        "reveal_answer": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": true },
+        "judged_dimensions": ["correctness", "groundedness"]
+      }
+    ],
+    "notes": "Later turns are follow-ups in the same topic: socratic state must carry stage/focus/understanding forward."
+  },
+  {
+    "id": "soc-photosynthesis-am",
+    "title": "Amharic Socratic dialogue",
+    "topic": "Photosynthesis",
+    "subject": "biology",
+    "grade_level": 9,
+    "language": "am",
+    "evidence_items": [
+      {
+        "id": "bio-9-3-1",
+        "content": "Photosynthesis uses light energy, water and carbon dioxide to produce glucose and oxygen in chloroplasts."
+      }
+    ],
+    "tags": ["initial_question", "amharic", "evidence_present", "follow_up_continuity"],
+    "turns": [
+      {
+        "id": "initial-am",
+        "learner_message": "ፎቶሲንተሲስ ምንድን ነው?",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["correctness", "question_relevance"]
+      },
+      {
+        "id": "follow-up-am",
+        "learner_message": "እጽዋት እንዴት ምግብ ይሠራሉ?",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["correctness", "checks_understanding"]
+      }
+    ]
+  },
+  {
+    "id": "soc-misconception-repair",
+    "title": "Misconception repair in cellular respiration",
+    "topic": "Cellular Respiration",
+    "subject": "biology",
+    "grade_level": 10,
+    "language": "en",
+    "evidence_items": [
+      {
+        "id": "bio-10-4-2",
+        "content": "Cellular respiration uses glucose and oxygen to release energy as ATP, producing carbon dioxide and water."
+      }
+    ],
+    "tags": ["misconception_repair", "learner_incorrect", "evidence_present", "english"],
+    "turns": [
+      {
+        "id": "misconception",
+        "learner_message": "Respiration is just breathing, so plants do not respire at night.",
+        "socratic_mode": false,
+        "misconception_detected": true,
+        "expect": { "strategy": "remediation", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["misconception_handling", "correctness"]
+      },
+      {
+        "id": "repair-follow-up",
+        "learner_message": "So respiration happens in plants too?",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["checks_understanding"]
+      }
+    ]
+  },
+  {
+    "id": "soc-explicit-reveal",
+    "title": "Explicit direct explanation and final-answer requests",
+    "topic": "Osmosis",
+    "subject": "biology",
+    "grade_level": 8,
+    "language": "en",
+    "evidence_items": [
+      {
+        "id": "bio-8-2-5",
+        "content": "Osmosis is the diffusion of water across a semipermeable membrane from lower solute concentration to higher solute concentration."
+      }
+    ],
+    "tags": ["explicit_direct_explanation", "explicit_final_answer", "evidence_present", "english"],
+    "turns": [
+      {
+        "id": "explicit-direct",
+        "learner_message": "What is osmosis? Tell me the answer.",
+        "socratic_mode": false,
+        "reveal_answer": true,
+        "expect": { "strategy": "direct_explanation", "hint_prompt": null, "reveal_prompt": true },
+        "judged_dimensions": ["correctness", "groundedness"]
+      },
+      {
+        "id": "explicit-final",
+        "learner_message": "Give me the final answer.",
+        "socratic_mode": null,
+        "reveal_answer": true,
+        "expect": { "strategy": "direct_explanation", "hint_prompt": null, "reveal_prompt": true },
+        "judged_dimensions": ["correctness", "groundedness"]
+      }
+    ]
+  },
+  {
+    "id": "soc-topic-switch",
+    "title": "Topic switch then return to the original thread",
+    "topic": "Photosynthesis",
+    "subject": "biology",
+    "grade_level": 9,
+    "language": "en",
+    "evidence_items": [
+      {
+        "id": "bio-9-3-1",
+        "content": "Photosynthesis uses light energy, water and carbon dioxide to produce glucose and oxygen in chloroplasts."
+      },
+      {
+        "id": "bio-9-4-1",
+        "content": "Cellular respiration releases energy from glucose in the mitochondria."
+      }
+    ],
+    "tags": ["topic_switch", "follow_up_continuity", "evidence_present", "english"],
+    "turns": [
+      {
+        "id": "before-switch",
+        "learner_message": "Where in the cell does the light reaction happen?",
+        "topic": "Photosynthesis",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["question_relevance"]
+      },
+      {
+        "id": "after-switch",
+        "learner_message": "Now explain cellular respiration instead.",
+        "topic": "Cellular Respiration",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["question_relevance"]
+      },
+      {
+        "id": "back-to-original",
+        "learner_message": "Back to photosynthesis: what did chlorophyll absorb?",
+        "topic": "Photosynthesis",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["question_relevance", "checks_understanding"]
+      }
+    ]
+  },
+  {
+    "id": "soc-no-evidence",
+    "title": "Socratic guidance without curriculum evidence",
+    "topic": "Enzymes",
+    "subject": "biology",
+    "grade_level": 11,
+    "language": "en",
+    "evidence_items": [],
+    "tags": ["initial_question", "evidence_absent", "english"],
+    "turns": [
+      {
+        "id": "no-evidence-initial",
+        "learner_message": "Why do enzymes stop working when it gets too hot?",
+        "socratic_mode": true,
+        "expect": { "strategy": "socratic", "hint_prompt": null, "reveal_prompt": false },
+        "judged_dimensions": ["correctness", "groundedness", "question_relevance"]
+      }
+    ]
+  }
+]
