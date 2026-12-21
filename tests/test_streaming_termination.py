@@ -11,6 +11,7 @@ contract:
 """
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -155,7 +156,7 @@ async def test_process_stream_streams_tokens_and_final_meta_on_success():
             status="approved",
             requires_teacher_review=False,
             session_id="",
-            socratic_mode=False,
+            socratic_mode=True,
             socratic_stage="",
             socratic_focus="",
             socratic_understanding="",
@@ -184,3 +185,60 @@ async def test_process_stream_streams_tokens_and_final_meta_on_success():
     payloads = [line.strip()[len("data: ") :] for line in lines]
     assert any("Photosynthesis " in p for p in payloads), payloads
     assert any('"done": true' in p and '"error": null' in p for p in payloads), payloads
+    final = next(json.loads(p) for p in reversed(payloads) if json.loads(p).get("done"))
+    assert final["metadata"]["socratic_mode"] is True
+
+
+@pytest.mark.asyncio
+async def test_voice_turn_stream_final_meta_includes_socratic_mode():
+    import src.core.conversation.service as svc_module
+
+    async def ok_run_graph(**kwargs):
+        queue = kwargs["token_queue"]
+        queue.put_nowait(TokenChunk(delta="Guiding ", node="tutor"))
+        queue.put_nowait(TokenChunk(delta="question?", node="tutor"))
+        queue.put_nowait(TokenChunk(delta="", node="tutor", done=True))
+        return SimpleNamespace(
+            answer="Guiding question?",
+            model_used="ollama/gemma4:31b",
+            confidence=0.9,
+            sources=[],
+            status="approved",
+            requires_teacher_review=False,
+            session_id="sess-1",
+            socratic_mode=True,
+            socratic_stage="",
+            socratic_focus="",
+            socratic_understanding="",
+            socratic_next_question="",
+            hint_level=0,
+            reveal_answer=False,
+            misconception_detected=False,
+            misconception_correction="",
+        )
+
+    with (
+        patch.object(svc_module, "run_graph", new=ok_run_graph),
+        patch.object(
+            svc_module._speech_registry,
+            "synthesize",
+            new=AsyncMock(return_value=SimpleNamespace(audio_bytes=b"")),
+        ),
+    ):
+        service = svc_module.ConversationService()
+        req = ConversationRequest(
+            user_id="",
+            conversation_id="",
+            session_id="",
+            transcript="What is photosynthesis?",
+            language="en",
+        )
+
+        async def _collect():
+            return [line async for line in service.voice_turn_stream(req, AsyncMock())]
+
+        lines = await asyncio.wait_for(_collect(), timeout=5)
+
+    payloads = [line.strip()[len("data: ") :] for line in lines]
+    final = next(json.loads(p) for p in reversed(payloads) if json.loads(p).get("done"))
+    assert final["metadata"]["socratic_mode"] is True

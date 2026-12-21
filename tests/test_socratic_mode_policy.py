@@ -153,6 +153,20 @@ class TestGatewayPropagation:
         )
         assert toggle.text == t("socratic_on", "en")
 
+    def test_socratic_toggle_keyboard_defaults_to_policy(self):
+        from src.telegram.keyboards import socratic_toggle_keyboard
+
+        button = socratic_toggle_keyboard().inline_keyboard[0][0]
+        assert button.callback_data == "socratic_off"
+        assert "Turn OFF" in button.text
+
+    def test_socratic_toggle_keyboard_honors_explicit_direct_mode(self):
+        from src.telegram.keyboards import socratic_toggle_keyboard
+
+        button = socratic_toggle_keyboard(socratic_enabled=False).inline_keyboard[0][0]
+        assert button.callback_data == "socratic_on"
+        assert "Turn ON" in button.text
+
 
 def _graph_output():
     return SimpleNamespace(

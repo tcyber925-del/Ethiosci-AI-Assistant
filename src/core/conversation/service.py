@@ -295,6 +295,7 @@ class ConversationService:
                 "model_used": result.model_used,
                 "confidence": result.confidence,
                 "sources": result.sources,
+                "socratic_mode": result.socratic_mode,
                 **gamification,
                 "status": result.status,
             }
@@ -436,6 +437,7 @@ class ConversationService:
                 "confidence": result.confidence,
                 "sources": result.sources,
                 "session_id": result.session_id,
+                "socratic_mode": result.socratic_mode,
                 **gamification,
                 "status": result.status,
             }

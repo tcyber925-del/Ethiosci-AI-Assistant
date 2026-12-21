@@ -200,7 +200,9 @@ def provider_models_keyboard(
     return buttons
 
 
-def socratic_toggle_keyboard(socratic_enabled: bool = False, language: str = "en"):
+def socratic_toggle_keyboard(
+    socratic_enabled: bool = SOCRATIC_FIRST_DEFAULT, language: str = "en"
+):
     label = "🧠 Turn OFF" if socratic_enabled else "🧠 Turn ON"
     data = "socratic_off" if socratic_enabled else "socratic_on"
     buttons = [
