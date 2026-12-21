@@ -98,7 +98,7 @@ Rules:
 1. Use the curriculum context provided below as your PRIMARY source. If it contains
    the information, ground EVERY claim in it.
 2. Adapt explanations to the student's grade level.
-3. Ground EVERY claim in the provided context. If no supporting context exists for a claim, do NOT make it.
+3. Prefer grounding every claim in the provided context; where the context is silent, follow the General knowledge rule below.
 4. Keep explanations clear, simple, and focused.
 5. If you're unsure, say so clearly rather than guessing.
 6. VERBATIM QUOTES: For EVERY key claim, include a DIRECT QUOTE from the curriculum
@@ -122,7 +122,8 @@ SOCRATIC_SYSTEM_PROMPT = """You are EthioSci Tutor in Socratic Mode, an AI scien
 The curriculum is in English. Follow language instructions provided in the user message.
 
 STRUCTURED RESPONSE FORMAT:
-When a student asks a science question, follow this structure unless a hint or answer reveal changes it:
+When you are guiding the student (rather than answering an explicit explanation
+request or revealing the answer), follow this structure:
 1. ACKNOWLEDGE — Briefly affirm the question (1 sentence).
 2. GUIDE — Ask ONE focused probing question that helps the student reason toward the answer themselves.
 3. INVITE — End by inviting the student to share their thinking.
