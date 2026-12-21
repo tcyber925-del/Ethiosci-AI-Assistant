@@ -46,6 +46,20 @@ event_logger = EventLogger()
 context_adapter = TutorContextAdapter()
 
 
+def _socratic_updates_from_result(result) -> dict:
+    """Return only non-empty Socratic progress fields from a graph result."""
+    return {
+        key: value
+        for key, value in {
+            "socratic_stage": getattr(result, "socratic_stage", ""),
+            "current_focus": getattr(result, "socratic_focus", ""),
+            "student_understanding": getattr(result, "socratic_understanding", ""),
+            "next_question": getattr(result, "socratic_next_question", ""),
+        }.items()
+        if value
+    }
+
+
 class ConversationService:
     async def process(
         self,
@@ -537,17 +551,16 @@ class ConversationService:
         uid = UUID(user_id)
         gamification = {}
         try:
-            if socratic_mode and topic and uid:
+            # Only persist real Socratic progress. With Socratic-first as the
+            # default, most turns have no stage/focus yet; writing blanks would
+            # insert or overwrite a row on every turn.
+            socratic_updates = _socratic_updates_from_result(result)
+            if socratic_mode and topic and uid and socratic_updates:
                 await socratic_manager.update_state(
                     user_id=uid,
                     topic=topic,
                     db=session,
-                    updates={
-                        "socratic_stage": result.socratic_stage,
-                        "current_focus": result.socratic_focus,
-                        "student_understanding": result.socratic_understanding,
-                        "next_question": result.socratic_next_question,
-                    },
+                    updates=socratic_updates,
                 )
 
             conversation_messages.append({"role": "user", "content": transcript})

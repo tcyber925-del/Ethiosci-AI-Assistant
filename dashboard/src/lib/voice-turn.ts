@@ -33,6 +33,7 @@ export async function voiceTurnFetch(
   callbacks: VoiceTurnCallbacks,
   signal?: AbortSignal,
   subject?: string,
+  socraticMode?: boolean,
 ) {
   const token = getToken()
   const form = new FormData()
@@ -41,6 +42,7 @@ export async function voiceTurnFetch(
   form.append('language', language)
   if (selectedModel) form.append('model', selectedModel)
   if (subject) form.append('subject', subject)
+  if (socraticMode !== undefined) form.append('socratic_mode', String(socraticMode))
 
   const headers: Record<string, string> = {}
   if (token) headers['Authorization'] = `Bearer ${token}`

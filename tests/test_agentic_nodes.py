@@ -529,6 +529,7 @@ class TestClaimVerifierNode:
             user_message="test",
             draft="Mitosis happens on the Moon.",
             evidence_ids=[],
+            socratic_mode=False,
         )
         state.context = "Mitosis is cell division in Earth organisms."
 
@@ -536,6 +537,49 @@ class TestClaimVerifierNode:
 
         assert result.groundedness_score < 0.5
         assert result.safety_action == "reject"
+
+    @pytest.mark.asyncio
+    async def test_socratic_low_groundedness_revises_instead_of_rejecting(self):
+        router = AsyncMock()
+        router.route.return_value = {
+            "content": '{"verdict": "unsupported", "ungrounded_claims": ["Moon claim"], "groundedness_score": 0.1, "reason": ""}',
+            "model": "test",
+        }
+        node = ClaimVerifierNode(router=router)
+        state = AgentState(
+            user_message="test",
+            draft="What do you think happens during mitosis?",
+            evidence_ids=[],
+            socratic_mode=True,
+        )
+
+        result = await node(state)
+
+        assert result.safety_action == "revise"
+        assert result.revision_count == 1
+        system_prompt = router.route.call_args.args[0][0]["content"]
+        assert "Socratic guided-learning mode" in system_prompt
+
+    @pytest.mark.asyncio
+    async def test_socratic_finalizes_after_max_revisions(self):
+        router = AsyncMock()
+        router.route.return_value = {
+            "content": '{"verdict": "unsupported", "ungrounded_claims": ["Moon claim"], "groundedness_score": 0.1, "reason": ""}',
+            "model": "test",
+        }
+        node = ClaimVerifierNode(router=router)
+        state = AgentState(
+            user_message="test",
+            draft="What do you think happens during mitosis?",
+            evidence_ids=[],
+            socratic_mode=True,
+            revision_count=2,
+        )
+
+        result = await node(state)
+
+        assert result.safety_action == "finalize"
+        assert "Socratic" in result.safety_reason
 
     def test_route_after_verification_finalize(self):
         state = AgentState(user_message="test")

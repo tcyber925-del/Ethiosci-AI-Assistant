@@ -162,10 +162,19 @@ async def _llm_verify(
     question: str,
     draft: str,
     source_text: str,
+    socratic_mode: bool = False,
 ) -> dict:
     """Use LLM to verify draft claims against source text."""
+    system_prompt = LLM_VERIFY_PROMPT
+    if socratic_mode:
+        system_prompt += (
+            "\n\nThe tutor is in Socratic guided-learning mode. Guiding questions, hints, "
+            "and prompts to the student are not factual claims: do not mark them as "
+            "ungrounded and do not let them lower the groundedness score. Only factual "
+            "assertions need evidence support."
+        )
     messages = [
-        {"role": "system", "content": LLM_VERIFY_PROMPT},
+        {"role": "system", "content": system_prompt},
         {
             "role": "user",
             "content": (
@@ -225,7 +234,13 @@ class ClaimVerifierNode:
         source_text = _collect_source_text(state)
 
         # LLM-based verification (primary path)
-        llm_result = await _llm_verify(self.router, state.user_message, draft, source_text)
+        llm_result = await _llm_verify(
+            self.router,
+            state.user_message,
+            draft,
+            source_text,
+            socratic_mode=state.socratic_mode,
+        )
 
         llm_groundedness = llm_result.get("groundedness_score", 0.5)
         llm_ungrounded = llm_result.get("ungrounded_claims", [])
@@ -244,7 +259,22 @@ class ClaimVerifierNode:
         state.ungrounded_claims = ungrounded
 
         # Determine action
-        if groundedness >= VERIFICATION_THRESHOLDS["partial_threshold"]:
+        if state.socratic_mode:
+            # Socratic turns are mostly questions and hints. Keep the learner
+            # in the guided flow: revise weak drafts, but never reject them.
+            if groundedness >= VERIFICATION_THRESHOLDS["ungrounded_threshold"]:
+                state.safety_action = "finalize"
+                state.safety_reason = f"Socratic response acceptable: {groundedness:.2f}"
+            elif state.revision_count < MAX_REVISIONS:
+                state.safety_action = "revise"
+                state.revision_count += 1
+                state.safety_reason = f"Socratic response needs revision: {groundedness:.2f}"
+            else:
+                state.safety_action = "finalize"
+                state.safety_reason = (
+                    f"Socratic response finalized after revisions: {groundedness:.2f}"
+                )
+        elif groundedness >= VERIFICATION_THRESHOLDS["partial_threshold"]:
             state.safety_action = "finalize"
             state.safety_reason = f"Claims sufficiently grounded: {groundedness:.2f}"
         elif groundedness >= VERIFICATION_THRESHOLDS["ungrounded_threshold"]:

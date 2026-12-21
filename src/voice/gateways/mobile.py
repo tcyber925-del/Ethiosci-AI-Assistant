@@ -6,7 +6,8 @@ v2 contract:
             - stt_language (str, default "en")
             - topic (str, optional)
             - grade_level (int, optional)
-            - socratic_mode (bool, default false)
+            - socratic_mode (bool, optional) — omitted means Socratic-first;
+              false requests direct explanation
             - hint_level (int, default 0)
             - reveal_answer (bool, default false)
             - offline_queue_id (str, optional — set when retried from offline queue)

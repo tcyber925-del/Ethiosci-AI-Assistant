@@ -12,7 +12,21 @@ _TRUTHY_STRINGS = {"1", "true", "yes", "on"}
 _FALSY_STRINGS = {"0", "false", "no", "off"}
 
 
-def resolve_socratic_mode(value: object = None, *, reveal_answer: bool = False) -> bool:
+def _coerce_optional_bool(value: object) -> Optional[bool]:
+    """Parse a bool-ish value, returning None when it expresses no preference."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in _TRUTHY_STRINGS:
+            return True
+        if normalized in _FALSY_STRINGS:
+            return False
+        return None
+    return bool(value)
+
+
+def resolve_socratic_mode(value: object = None, *, reveal_answer: object = None) -> bool:
     """Resolve the effective Socratic mode from an optional client override.
 
     ``None`` (or an empty/unknown value) means the client did not express a
@@ -20,18 +34,10 @@ def resolve_socratic_mode(value: object = None, *, reveal_answer: bool = False) 
     boolean is honored. ``reveal_answer`` always wins: asking for the answer is
     an explicit direct-explanation request.
     """
-    if reveal_answer:
+    if _coerce_optional_bool(reveal_answer) is True:
         return False
-    if value is None:
-        return SOCRATIC_FIRST_DEFAULT
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in _TRUTHY_STRINGS:
-            return True
-        if normalized in _FALSY_STRINGS:
-            return False
-        return SOCRATIC_FIRST_DEFAULT
-    return bool(value)
+    resolved = _coerce_optional_bool(value)
+    return SOCRATIC_FIRST_DEFAULT if resolved is None else resolved
 
 
 @dataclass(frozen=True)

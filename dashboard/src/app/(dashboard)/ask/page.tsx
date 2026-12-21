@@ -57,6 +57,7 @@ export default function AskPage() {
   const lastAnswerRef = useRef('')
   const { grade, subject, setGrade } = useSubjectGrade()
   const [mode, setMode] = useState<'graph' | 'chat'>('graph')
+  const [socraticMode, setSocraticMode] = useState(true)
   const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null)
   const [voiceTurnEnabled, setVoiceTurnEnabled] = useState(false)
   const [turnAnswer, setTurnAnswer] = useState<string | null>(null)
@@ -67,6 +68,7 @@ export default function AskPage() {
     language: locale,
     selectedModel,
     subject,
+    socraticMode,
     onTranscript: (text) => {
       setQuestion(text)
     },
@@ -109,6 +111,7 @@ export default function AskPage() {
       question: question.trim(),
       grade_level: grade,
       model: selectedModel,
+      socratic_mode: socraticMode,
       metadata: { grade_level: grade, subject },
       ...(mode !== 'graph' && { use_rag: true }),
     }
@@ -249,6 +252,16 @@ export default function AskPage() {
               {ta('chat_mode')}
             </button>
           </div>
+          <button
+            onClick={() => setSocraticMode(v => !v)}
+            className={`px-3 py-2 text-xs font-medium border rounded-lg transition-colors ${
+              socraticMode
+                ? 'border-v2-accent/50 text-v2-accent bg-v2-accent/10'
+                : 'border-v2-border text-v2-text-muted hover:text-v2-text-primary'
+            }`}
+          >
+            {socraticMode ? ta('socratic_on') : ta('socratic_off')}
+          </button>
           <Link
             href="/quiz/take"
             className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-v2-border rounded-lg text-v2-text-muted hover:text-v2-text-primary hover:border-v2-accent/50 transition-colors"
@@ -322,6 +335,7 @@ export default function AskPage() {
               gradeLevel={grade}
               subject={subject}
               language="am"
+              socraticMode={socraticMode}
               streaming
             />
           )}

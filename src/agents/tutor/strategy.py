@@ -22,7 +22,13 @@ def select_teaching_strategy(
     intent: str,
     misconception_detected: bool,
     learner_profile_block: str,
+    reveal_answer: bool = False,
 ) -> TeachingStrategy:
+    # An explicit answer reveal is a direct-explanation request and outranks
+    # both Socratic mode and hints.
+    if reveal_answer:
+        return TeachingStrategy.DIRECT_EXPLANATION
+
     if socratic_mode or hint_level > 0:
         return TeachingStrategy.SOCRATIC
 

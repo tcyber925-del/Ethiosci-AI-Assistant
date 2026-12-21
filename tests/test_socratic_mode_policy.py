@@ -42,6 +42,20 @@ class TestResolveSocraticMode:
     def test_string_metadata_values(self, raw, expected):
         assert resolve_socratic_mode(raw) is expected
 
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("true", False),
+            ("1", False),
+            ("false", True),
+            ("0", True),
+            ("", True),
+            ("unknown", True),
+        ],
+    )
+    def test_reveal_answer_strings_are_normalized(self, raw, expected):
+        assert resolve_socratic_mode(None, reveal_answer=raw) is expected
+
 
 class TestRequestSchemas:
     def test_tutor_request_omitted_mode_is_none(self):
@@ -49,6 +63,18 @@ class TestRequestSchemas:
 
     def test_tutor_request_explicit_direct_mode_is_preserved(self):
         assert TutorRequest(question="What is a cell?", socratic_mode=False).socratic_mode is False
+
+    def test_tutor_response_defaults_to_policy(self):
+        from src.schemas.chat import TutorResponse
+
+        response = TutorResponse(answer="a", language="en", model_used="m", confidence=0.5)
+        assert response.socratic_mode is SOCRATIC_FIRST_DEFAULT
+
+    def test_graph_output_defaults_to_policy(self):
+        from src.graph.state import GraphOutput
+
+        output = GraphOutput(answer="a", model_used="m", confidence=0.5, sources=[], status="ok")
+        assert output.socratic_mode is SOCRATIC_FIRST_DEFAULT
 
 
 class TestGatewayPropagation:
@@ -97,6 +123,35 @@ class TestGatewayPropagation:
         assert (
             _effective_socratic_mode(SimpleNamespace(user_data={"socratic_mode": False})) is False
         )
+
+    def test_web_adapter_response_fallback_uses_policy(self):
+        from src.schemas.conversation import ConversationResponse
+        from src.voice.gateways.web import WebVoiceAdapter
+
+        response = WebVoiceAdapter().extract_response(ConversationResponse(answer="a"))
+        assert response.socratic_mode is SOCRATIC_FIRST_DEFAULT
+
+    def test_web_adapter_response_preserves_explicit_direct_mode(self):
+        from src.schemas.conversation import ConversationResponse
+        from src.voice.gateways.web import WebVoiceAdapter
+
+        response = WebVoiceAdapter().extract_response(
+            ConversationResponse(answer="a", metadata={"socratic_mode": False})
+        )
+        assert response.socratic_mode is False
+
+    def test_main_menu_keyboard_defaults_to_policy(self):
+        from src.telegram.i18n import t
+        from src.telegram.keyboards import main_menu_keyboard
+
+        keyboard = main_menu_keyboard()
+        toggle = next(
+            button
+            for row in keyboard.inline_keyboard
+            for button in row
+            if button.callback_data == "socratic_toggle"
+        )
+        assert toggle.text == t("socratic_on", "en")
 
 
 def _graph_output():
@@ -172,3 +227,38 @@ def test_agent_state_default_matches_policy():
     from src.graph.state import AgentState
 
     assert AgentState().socratic_mode is SOCRATIC_FIRST_DEFAULT
+
+
+@pytest.mark.asyncio
+async def test_langsmith_eval_target_keeps_direct_baseline():
+    from src.evaluation.langsmith.eval_target import eval_target
+
+    with patch("src.graph.orchestrator.run_graph", new_callable=AsyncMock) as mock_run:
+        mock_run.return_value = SimpleNamespace(answer="a", sources=[])
+        await eval_target({"question": "What is a cell?"})
+    assert mock_run.call_args.kwargs["socratic_mode"] is False
+
+
+@pytest.mark.asyncio
+async def test_benchmark_runner_keeps_direct_baseline():
+    from src.evaluation.benchmark.runner import BenchmarkRunner
+
+    runner = BenchmarkRunner(scenarios_dir="/nonexistent", baselines_dir="/nonexistent")
+    with patch("src.graph.orchestrator.run_graph", new_callable=AsyncMock) as mock_run:
+        mock_run.return_value = SimpleNamespace(answer="a", sources=[])
+        await runner._run_pipeline({"question": "What is a cell?"})
+    assert mock_run.call_args.kwargs["socratic_mode"] is False
+
+
+def test_socratic_progress_updates_ignore_blank_fields():
+    from src.core.conversation.service import _socratic_updates_from_result
+
+    assert _socratic_updates_from_result(_graph_output()) == {}
+
+    result = _graph_output()
+    result.socratic_stage = "guided_discovery"
+    result.socratic_next_question = "What do you notice?"
+    assert _socratic_updates_from_result(result) == {
+        "socratic_stage": "guided_discovery",
+        "next_question": "What do you notice?",
+    }

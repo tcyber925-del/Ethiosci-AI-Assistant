@@ -3,7 +3,11 @@ from __future__ import annotations
 from typing import Any
 
 from src.schemas.chat import TutorRequest, TutorResponse
-from src.schemas.conversation import ConversationRequest, ConversationResponse
+from src.schemas.conversation import (
+    SOCRATIC_FIRST_DEFAULT,
+    ConversationRequest,
+    ConversationResponse,
+)
 
 from .base import BaseVoiceAdapter
 
@@ -50,7 +54,7 @@ class WebVoiceAdapter(BaseVoiceAdapter[TutorRequest, TutorResponse]):
             requires_teacher_review=response_data.requires_teacher_review,
             session_id=response_data.session_id,
             language=response_data.language,
-            socratic_mode=meta.get("socratic_mode", False),
+            socratic_mode=meta.get("socratic_mode", SOCRATIC_FIRST_DEFAULT),
             socratic_stage=meta.get("socratic_stage", ""),
             socratic_focus=meta.get("socratic_focus", ""),
             socratic_understanding=meta.get("socratic_understanding", ""),

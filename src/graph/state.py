@@ -169,7 +169,7 @@ class GraphOutput:
     requires_teacher_review: bool = False
     preferred_model: str = ""
     session_id: str = ""
-    socratic_mode: bool = False
+    socratic_mode: bool = SOCRATIC_FIRST_DEFAULT
     guiding_question: str = ""
     socratic_stage: str = ""
     socratic_focus: str = ""

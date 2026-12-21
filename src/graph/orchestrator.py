@@ -309,7 +309,7 @@ async def run_graph(
         status=result.get("status", "pending"),
         requires_teacher_review=result.get("requires_teacher_review", False),
         session_id=result.get("session_id", ""),
-        socratic_mode=result.get("socratic_mode", False),
+        socratic_mode=result.get("socratic_mode", SOCRATIC_FIRST_DEFAULT),
         guiding_question=result.get("guiding_question", ""),
         socratic_stage=result.get("socratic_stage", ""),
         socratic_focus=result.get("socratic_focus", ""),

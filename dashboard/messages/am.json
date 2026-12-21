@@ -720,6 +720,8 @@
     "no_questions_subtitle": "ለምሳሌ፡ \"ፕሮቲን ውህደት ምንድነው?\" ወይም \"ዝግመተ ለውጥን አስረዳ\"",
     "graph_mode": "ግራፍ",
     "chat_mode": "ቻት",
+    "socratic_on": "መመሪያ (ሶክራቲክ)",
+    "socratic_off": "ቀጥታ መልሶች",
     "grade_label": "ክፍል",
     "recent_questions": "የቅርብ ጥያቄዎች",
     "loading_history": "ታሪክ በመጫን ላይ...",
