@@ -41,6 +41,7 @@ class TutorSynthesisAgent:
         misconception_detected: bool,
         student_misconceptions: list[str],
         ungrounded_claims: list[str] | None = None,
+        turn_guidance: str = "",
     ) -> TutorResponse:
         strategy = select_teaching_strategy(
             user_message=user_message,
@@ -79,6 +80,9 @@ class TutorSynthesisAgent:
             )
         elif hint_level > 0:
             system += behavior.support_prompt(hint_level=hint_level, reveal_answer=False)
+
+        if turn_guidance:
+            system += "\n\n" + turn_guidance
 
         if ungrounded_claims:
             system += "\n\n## Revision Feedback\n"
