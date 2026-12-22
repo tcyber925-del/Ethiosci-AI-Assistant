@@ -9,6 +9,7 @@ from src.agents.tutor.socratic_progression import (
     SocraticTurnPlan,
     classify_learner_message,
     finalize_socratic_turn,
+    hint_level_for_stage,
     plan_socratic_turn,
 )
 from src.agents.tutor.tutor import TutorSynthesisAgent
@@ -185,11 +186,12 @@ class TutorNode:
             return None
         if state.socratic_turn_planned:
             # A revise -> tutor pass for the same learner message: reuse the
-            # first plan instead of advancing the state machine again.
+            # first plan (including its pre-finalization stage) instead of
+            # advancing the state machine again.
             return SocraticTurnPlan(
-                stage=state.socratic_stage,
+                stage=state.socratic_turn_stage,
                 focus=state.socratic_focus or "",
-                previous_question=state.socratic_next_question,
+                previous_question=state.socratic_turn_previous_question,
                 signal=classify_learner_message(state.user_message),
                 guidance=state.socratic_turn_guidance,
             )
@@ -206,6 +208,8 @@ class TutorNode:
         state.socratic_stage = plan.stage
         state.socratic_focus = plan.focus
         state.socratic_turn_guidance = plan.guidance
+        state.socratic_turn_stage = plan.stage
+        state.socratic_turn_previous_question = plan.previous_question
         state.socratic_turn_planned = True
         return plan
 
@@ -278,14 +282,17 @@ class TutorNode:
         if plan is not None:
             system += "\n\n" + plan.guidance
 
+        effective_hint_level = (
+            hint_level_for_stage(plan.stage) if plan is not None else state.hint_level
+        )
         if state.reveal_answer:
             system += behavior.support_prompt(
-                hint_level=state.hint_level,
+                hint_level=effective_hint_level,
                 reveal_answer=True,
                 reveal_suffix=_CITATION_RULES,
             )
-        elif state.hint_level > 0:
-            system += behavior.support_prompt(hint_level=state.hint_level, reveal_answer=False)
+        elif effective_hint_level > 0:
+            system += behavior.support_prompt(hint_level=effective_hint_level, reveal_answer=False)
         if state.evidence_synthesis:
             system += f"\n\n## Evidence Synthesis\n{state.evidence_synthesis}\n\nUse the above evidence synthesis to ground your answer. "
             system += "Include verbatim quotes from the [Source X] headers. Cite as (Grade X, Unit Y: Title, Section N.N: Name, p. Z)."
@@ -399,7 +406,7 @@ class TutorNode:
             grade_level=state.grade_level,
             language=state.language,
             socratic_mode=state.socratic_mode,
-            hint_level=state.hint_level,
+            hint_level=(hint_level_for_stage(plan.stage) if plan is not None else state.hint_level),
             reveal_answer=state.reveal_answer,
             learner_profile_block=state.learner_profile_block or "",
             messages=state.messages,
@@ -416,15 +423,13 @@ class TutorNode:
         state.teaching_strategy = response.teaching_strategy.value
         state.citation_map = [e.model_dump() for e in response.citation_map]
         state.recommendations = response.recommendations
-        state.misconception_correction = (
-            ", ".join(response.misconceptions_addressed)
-            if response.misconceptions_addressed
-            else state.misconception_correction
-        )
-        if plan is not None and (
-            response.misconceptions_addressed or _detect_misconception(response.content)[0]
-        ):
-            state.misconception_detected = True
+        detected, correction = _detect_misconception(response.content)
+        if response.misconceptions_addressed:
+            detected = True
+            correction = correction or ", ".join(response.misconceptions_addressed)
+        state.misconception_detected = detected
+        if correction:
+            state.misconception_correction = correction
         self._finalize_socratic_turn(state, plan, response.content)
 
         return state

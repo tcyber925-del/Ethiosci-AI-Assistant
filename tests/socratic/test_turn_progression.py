@@ -26,8 +26,10 @@ from src.agents.tutor.socratic_progression import (
     finalize_socratic_turn,
     plan_socratic_turn,
 )
+from src.agents.tutor.tutor import HINT_PROMPTS as AGENT_HINT_PROMPTS
 from src.agents.tutor.tutor import TutorSynthesisAgent
 from src.core.memory.socratic_manager import SocraticManager
+from src.graph.nodes.tutor import HINT_PROMPTS as GRAPH_HINT_PROMPTS
 from src.graph.nodes.tutor import TutorNode
 from src.graph.state import AgentState
 
@@ -96,12 +98,20 @@ def test_stuck_messages_are_observed_as_stuck(message):
         ("Explain the difference", "request_explanation"),
         ("What is the answer I gave before?", "attempt"),
         ("What is the answer?", "request_answer"),
+        ("What is the answer to question 2?", "request_answer"),
+        ("Tell me the answer I gave before?", "attempt"),
     ],
 )
 def test_explicit_requests_are_not_treated_as_stuck(message, kind):
     signal = classify_learner_message(message)
     assert signal.kind == kind
     assert not signal.is_stuck
+
+
+def test_hint_request_has_an_explicit_classification():
+    signal = classify_learner_message("I need a hint")
+    assert signal.kind == "hint_request"
+    assert signal.is_stuck
 
 
 @pytest.mark.parametrize(
@@ -228,6 +238,26 @@ def test_reveal_answer_overrides_hint_escalation():
     assert "Narrow the possibilities" not in plan.guidance
 
 
+@pytest.mark.parametrize(
+    ("message", "reveal"),
+    [
+        ("I don't know", True),
+        ("Give me the answer", False),
+    ],
+)
+def test_direct_answer_guidance_has_no_check_or_transfer_instruction(message, reveal):
+    plan = plan_socratic_turn(
+        stage=HINT_2,
+        hint_level=3,
+        reveal_answer=reveal,
+        learner_message=message,
+    )
+    guidance = plan.guidance.lower()
+    assert "complete answer" in guidance
+    assert "transfer" not in guidance
+    assert "understanding-check question" not in guidance
+
+
 # ---------------------------------------------------------------------------
 # Recording the tutor outcome
 # ---------------------------------------------------------------------------
@@ -291,6 +321,18 @@ def test_generic_misconception_explanation_does_not_escalate():
         learner_message="What is photosynthesis?",
         answer="A common misconception is that plants eat soil. They actually make "
         "glucose from light, water and carbon dioxide.",
+        misconception_detected=True,
+    )
+    assert outcome.stage == HINT_1
+    assert outcome.understanding != INFERRED_INCORRECT
+
+
+def test_generic_misconception_with_meta_sentence_does_not_escalate():
+    outcome = finalize_socratic_turn(
+        stage=HINT_1,
+        learner_message="How do plants get food?",
+        answer="A common misconception is that plants eat soil. This is incorrect - "
+        "plants make glucose from light, water and carbon dioxide.",
         misconception_detected=True,
     )
     assert outcome.stage == HINT_1
@@ -534,6 +576,52 @@ async def test_graph_socratic_turn_escalates_and_persists_new_question():
 
 
 @pytest.mark.asyncio
+async def test_graph_hint_prompt_follows_the_planned_stage():
+    router = CapturingRouter("Let's work one example. If 2 x 3 = 6, what is 2 x 4?")
+    await TutorNode(router)(
+        _state(
+            user_message="Maybe glucose?",
+            socratic_stage=WORKED_EXAMPLE,
+            hint_level=1,
+        )
+    )
+    system = _system(router)
+    assert "worked example" in system.lower()
+    assert GRAPH_HINT_PROMPTS[1] not in system
+
+
+@pytest.mark.asyncio
+async def test_agentic_hint_prompt_follows_the_planned_stage():
+    router = CapturingRouter("Let's work one example. If 2 x 3 = 6, what is 2 x 4?")
+    await TutorNode(router)(
+        _state(
+            user_message="Maybe glucose?",
+            socratic_stage=WORKED_EXAMPLE,
+            hint_level=1,
+            evidence_items=[{"id": "1", "content": "Example evidence"}],
+        )
+    )
+    system = _system(router)
+    assert "worked example" in system.lower()
+    assert AGENT_HINT_PROMPTS[1] not in system
+
+
+@pytest.mark.asyncio
+async def test_answer_request_suppresses_a_stale_client_hint():
+    router = CapturingRouter("The answer is that plants make glucose.")
+    await TutorNode(router)(
+        _state(
+            user_message="Give me the answer",
+            socratic_stage=HINT_1,
+            hint_level=3,
+        )
+    )
+    system = _system(router)
+    assert GRAPH_HINT_PROMPTS[3] not in system
+    assert "complete answer" in system.lower()
+
+
+@pytest.mark.asyncio
 async def test_revise_pass_does_not_advance_socratic_state_twice():
     router = CapturingRouter(
         "Exactly right! You connected light to glucose. Now apply it: what would "
@@ -555,6 +643,9 @@ async def test_revise_pass_does_not_advance_socratic_state_twice():
     state = await node(state)
     assert state.socratic_stage == UNDERSTANDING_CHECK
     assert state.socratic_understanding == INFERRED_CORRECT
+    # Re-entry reuses the pre-finalization stage snapshot, not the finalized
+    # state, so the prompt guidance stays consistent across the revise pass.
+    assert "Support stage: guided_discovery" in _system(router)
 
 
 @pytest.mark.asyncio
@@ -571,6 +662,20 @@ async def test_non_socratic_tutor_leaves_socratic_state_untouched():
     assert state.socratic_stage == HINT_2
     assert state.socratic_next_question == "What is chlorophyll?"
     assert "Socratic turn guidance" not in _system(router)
+
+
+@pytest.mark.asyncio
+async def test_agentic_misconception_is_recorded_in_non_socratic_mode():
+    router = CapturingRouter("That's not quite right. Plants make glucose, they do not eat soil.")
+    state = await TutorNode(router)(
+        _state(
+            socratic_mode=False,
+            user_message="Plants eat soil.",
+            evidence_items=[{"id": "1", "content": "Example evidence"}],
+        )
+    )
+    assert state.misconception_detected is True
+    assert "not quite right" in state.misconception_correction.lower()
 
 
 @pytest.mark.asyncio

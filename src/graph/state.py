@@ -75,6 +75,8 @@ class AgentState:
     # message, not once per node entry, so the first entry caches its guidance
     # and marks the turn planned/finalized.
     socratic_turn_guidance: str = ""
+    socratic_turn_stage: str = ""
+    socratic_turn_previous_question: str = ""
     socratic_turn_planned: bool = False
     socratic_turn_finalized: bool = False
 

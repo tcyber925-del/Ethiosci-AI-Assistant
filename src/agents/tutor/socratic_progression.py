@@ -66,8 +66,6 @@ _STUCK_PATTERNS = (
     r"\bstuck\b",
     r"\b(?:do not|don't|dont)\s*understand\b",
     r"\bgive\s+up\b",
-    r"\b(?:need|want)\s+(?:a\s+)?(?:hint|clue)\b",
-    r"\bgive\s+me\s+(?:a\s+)?(?:hint|clue)\b",
     r"\bhelp\s+me\b",
 )
 
@@ -78,15 +76,18 @@ _EXPLANATION_REQUEST_PATTERNS = (
     r"\bworked\s+example\b",
     r"\bshow\s+me\s+(?:an?\s+)?example\b",
     r"\bjust\s+tell\s+me\b",
-    r"\btell\s+me\s+(?:the|how|why)\b",
+    r"\btell\s+me\s+(?:how|why)\b",
+    r"\btell\s+me\s+the\s+(?:difference|reason|steps?)\b",
     r"\bwalk\s+me\s+through\b",
 )
 
 _ANSWER_REQUEST_PATTERNS = (
-    r"\b(?:give|show|tell)\s+me\s+(?:the\s+)?(?:final\s+|correct\s+)?answer\b",
+    r"\b(?:give|show|tell)\s+me\s+(?:the\s+)?(?:final\s+|correct\s+)?answer"
+    r"(?:\s+to\s+(?:question|q)\s*\d+)?\s*\??\s*$",
     # Anchored to the end: "What is the answer I gave before?" is a meta
     # question, not a request for the tutor's answer.
-    r"\bwhat(?:'s|\s+is)\s+the\s+(?:final\s+|correct\s+)?answer\s*\??\s*$",
+    r"\bwhat(?:'s|\s+is)\s+the\s+(?:final\s+|correct\s+)?answer"
+    r"(?:\s+to\s+(?:question|q)\s*\d+)?\s*\??\s*$",
     # Standalone form only: "The final answer is 42" is a declarative attempt.
     r"^\s*(?:the\s+)?final\s+answer\s*\??\s*$",
     r"\banswer\s+it\s+for\s+me\b",
@@ -146,7 +147,7 @@ _PARTIAL_PATTERNS = (
 _CONTRAST_CUES = ("but", "however", "although", "though")
 
 _EXPLANATORY_MISCONCEPTION = re.compile(r"\b(?:a|the)\s+common\s+misconception\s+is\b")
-_LEARNER_ATTRIBUTION_CUES = ("your", "you ", "you'", "that's", "that is", "this is")
+_LEARNER_REFERENCE = re.compile(r"\b(?:you|your|you're|you are)\b")
 
 
 @dataclass(frozen=True)
@@ -195,10 +196,12 @@ def classify_learner_message(message: str | None) -> LearnerSignal:
         return LearnerSignal("request_answer")
     if _matches(text, _EXPLANATION_REQUEST_PATTERNS):
         return LearnerSignal("request_explanation")
-    if _matches(text, _STUCK_PATTERNS):
-        return LearnerSignal("stuck")
+    # Check hints before the generic stuck patterns so "I need a hint" has an
+    # explicit, stable classification.
     if _matches(text, (r"\b(?:a\s+)?hint\b", r"\bclue\b")):
         return LearnerSignal("hint_request")
+    if _matches(text, _STUCK_PATTERNS):
+        return LearnerSignal("stuck")
     return LearnerSignal("attempt")
 
 
@@ -207,6 +210,19 @@ def normalize_stage(stage: str | None) -> str:
     if value in SUPPORT_LADDER or value in (UNDERSTANDING_CHECK, CONSOLIDATED):
         return value
     return GUIDED_DISCOVERY
+
+
+_HINT_LEVEL_BY_STAGE = {HINT_1: 1, HINT_2: 2, HINT_3: 3}
+
+
+def hint_level_for_stage(stage: str | None) -> int:
+    """Map a resolved support stage to the legacy hint prompt level.
+
+    Only the three hint stages have a hint prompt. Explanations, worked
+    examples and check stages return 0 so a stale client hint cannot
+    contradict the planned stage.
+    """
+    return _HINT_LEVEL_BY_STAGE.get(normalize_stage(stage), 0)
 
 
 def escalate_stage(stage: str | None) -> str:
@@ -256,6 +272,7 @@ def build_turn_guidance(
     signal: LearnerSignal,
     previous_question: str,
     understanding: str,
+    direct_answer: bool = False,
 ) -> str:
     """Build the prompt block that tells the tutor how to respond this turn."""
     lines = ["## Socratic turn guidance", f"- Support stage: {stage}."]
@@ -265,12 +282,15 @@ def build_turn_guidance(
             f'"{_truncate(previous_question, 240)}"'
         )
 
-    if signal.kind == "request_answer":
+    if direct_answer:
+        # One instruction only: never mix this with a check/transfer step.
         lines.append(
             "- The learner asked for the answer. Give the complete answer with a full "
             "explanation and do not escalate hints or ask another open-ended question."
         )
-    elif signal.kind == "request_explanation":
+        return "\n".join(lines)
+
+    if signal.kind == "request_explanation":
         lines.append(
             "- The learner explicitly asked for an explanation. Provide it (and a worked "
             "example when useful) instead of asking another guiding question."
@@ -352,8 +372,9 @@ def plan_socratic_turn(
     previous = (previous_question or "").strip()
     resolved_focus = (focus or topic or "").strip()
     understanding = understanding or UNDERSTANDING_NONE
+    direct_answer = reveal_answer or signal.kind == "request_answer"
 
-    if reveal_answer or signal.kind == "request_answer":
+    if direct_answer:
         normalized = UNDERSTANDING_CHECK
     elif signal.kind == "request_explanation":
         if normalized == DIRECT_EXPLANATION:
@@ -377,6 +398,7 @@ def plan_socratic_turn(
         signal=signal,
         previous_question=previous,
         understanding=understanding,
+        direct_answer=direct_answer,
     )
     return SocraticTurnPlan(
         stage=normalized,
@@ -426,11 +448,15 @@ def _misconception_targets_learner(answer: str) -> bool:
 
     The tutor often explains a misconception that the learner did not express.
     That should not be recorded as evidence that the learner answered wrongly.
+    A generic explanation is only attributed to the learner when the same
+    sentence also addresses them directly ("your answer", "you said").
     """
-    lower = (answer or "").lower()
-    if not _EXPLANATORY_MISCONCEPTION.search(lower):
+    if not _EXPLANATORY_MISCONCEPTION.search((answer or "").lower()):
         return True
-    return any(cue in lower for cue in _LEARNER_ATTRIBUTION_CUES)
+    for sentence in _sentences(answer):
+        if _LEARNER_REFERENCE.search(sentence.lower()):
+            return True
+    return False
 
 
 def extract_guiding_question(answer: str) -> str:
