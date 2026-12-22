@@ -72,7 +72,9 @@ _STUCK_PATTERNS = (
 )
 
 _EXPLANATION_REQUEST_PATTERNS = (
-    r"\bexplain\b",
+    r"^\s*(?:just\s+|please\s+)?explain\b",
+    r"\b(?:can|could|would)\s+you\s+explain\b",
+    r"\bplease\s+explain\b",
     r"\bworked\s+example\b",
     r"\bshow\s+me\s+(?:an?\s+)?example\b",
     r"\bjust\s+tell\s+me\b",
@@ -82,7 +84,9 @@ _EXPLANATION_REQUEST_PATTERNS = (
 
 _ANSWER_REQUEST_PATTERNS = (
     r"\b(?:give|show|tell)\s+me\s+(?:the\s+)?(?:final\s+|correct\s+)?answer\b",
-    r"\bwhat(?:'s|\s+is)\s+the\s+(?:final\s+|correct\s+)?answer\b",
+    # Anchored to the end: "What is the answer I gave before?" is a meta
+    # question, not a request for the tutor's answer.
+    r"\bwhat(?:'s|\s+is)\s+the\s+(?:final\s+|correct\s+)?answer\s*\??\s*$",
     # Standalone form only: "The final answer is 42" is a declarative attempt.
     r"^\s*(?:the\s+)?final\s+answer\s*\??\s*$",
     r"\banswer\s+it\s+for\s+me\b",
@@ -93,7 +97,10 @@ _ANSWER_REQUEST_PATTERNS = (
 
 _AFFIRMATION_PATTERNS = (
     r"\bexactly\b",
-    r"\bcorrect\b",
+    r"^\s*(?:yes,?\s+)?correct\b",
+    r"\bthat'?s\s+correct\b",
+    r"\byou'?re\s+correct\b",
+    r"\byou\s+are\s+correct\b",
     r"\bthat'?s\s+right\b",
     r"\byou'?re\s+right\b",
     r"\byou\s+got\s+it\b",
@@ -104,6 +111,13 @@ _AFFIRMATION_PATTERNS = (
     r"\bperfect\b",
     r"\bspot\s+on\b",
     r"\byes\b",
+)
+
+#: Explanatory wording that happens to contain an affirmation word but says
+#: nothing about the learner's answer.
+_META_EXPLANATION_PATTERNS = (
+    r"\bthe\s+correct\s+(?:answer|equation|way|formula|response|value|option|choice|statement)\b",
+    r"\bnot\s+exactly\b",
 )
 
 _NEGATION_CUES = (
@@ -193,16 +207,6 @@ def normalize_stage(stage: str | None) -> str:
     if value in SUPPORT_LADDER or value in (UNDERSTANDING_CHECK, CONSOLIDATED):
         return value
     return GUIDED_DISCOVERY
-
-
-def support_step(stage: str | None) -> int:
-    """Return the 0-based support level, or the check level for check stages."""
-    normalized = normalize_stage(stage)
-    if normalized in SUPPORT_LADDER:
-        return SUPPORT_LADDER.index(normalized)
-    if normalized == UNDERSTANDING_CHECK:
-        return len(SUPPORT_LADDER)
-    return len(SUPPORT_LADDER) + 1  # consolidated
 
 
 def escalate_stage(stage: str | None) -> str:
@@ -393,6 +397,9 @@ def _has_affirmation(text: str) -> bool:
         if sentence.endswith("?"):
             # A question such as "Is that correct?" is not an affirmation.
             continue
+        if _matches(lower, _META_EXPLANATION_PATTERNS):
+            # "The correct answer is..." explains, it does not praise.
+            continue
         if any(cue in lower for cue in _NEGATION_CUES):
             continue
         if _matches(lower, _AFFIRMATION_PATTERNS):
@@ -404,6 +411,8 @@ def _has_partial(text: str) -> bool:
     for sentence in _sentences(text):
         lower = sentence.lower()
         if sentence.endswith("?"):
+            continue
+        if _matches(lower, _META_EXPLANATION_PATTERNS):
             continue
         if _matches(lower, _PARTIAL_PATTERNS):
             return True
@@ -470,13 +479,17 @@ def finalize_socratic_turn(
         # The learner asked for content; the tutor's affirmation is not
         # evidence that the learner answered anything.
         understanding = OBSERVED_REQUEST
-    elif _has_partial(answer):
+    elif signal.kind == "attempt" and _has_partial(answer):
         understanding = INFERRED_PARTIAL
         normalized = _at_least(normalized, HINT_1)
-    elif _has_affirmation(answer):
+    elif signal.kind == "attempt" and _has_affirmation(answer):
         if normalized == UNDERSTANDING_CHECK:
             understanding = INFERRED_TRANSFER
             normalized = CONSOLIDATED
+        elif normalized == CONSOLIDATED:
+            # Already consolidated: a further correct answer must not demote
+            # the stage back to a check.
+            understanding = INFERRED_TRANSFER
         else:
             understanding = INFERRED_CORRECT
             normalized = UNDERSTANDING_CHECK

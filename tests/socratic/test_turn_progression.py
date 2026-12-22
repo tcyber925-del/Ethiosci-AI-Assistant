@@ -90,6 +90,12 @@ def test_stuck_messages_are_observed_as_stuck(message):
         ("Just explain it to me", "request_explanation"),
         ("Give me the final answer", "request_answer"),
         ("Plants use sunlight to make food", "attempt"),
+        ("I can't explain it", "attempt"),
+        ("Can you explain it?", "request_explanation"),
+        ("Please explain this", "request_explanation"),
+        ("Explain the difference", "request_explanation"),
+        ("What is the answer I gave before?", "attempt"),
+        ("What is the answer?", "request_answer"),
     ],
 )
 def test_explicit_requests_are_not_treated_as_stuck(message, kind):
@@ -291,6 +297,46 @@ def test_generic_misconception_explanation_does_not_escalate():
     assert outcome.understanding != INFERRED_INCORRECT
 
 
+@pytest.mark.parametrize(
+    ("stage", "learner_message", "answer"),
+    [
+        (
+            HINT_2,
+            "It makes oxygen.",
+            "Not exactly. The correct answer is that plants make glucose and oxygen.",
+        ),
+        (
+            GUIDED_DISCOVERY,
+            "Maybe water?",
+            "The correct equation is 6CO2 + 6H2O -> C6H12O6 + 6O2.",
+        ),
+        (
+            UNDERSTANDING_CHECK,
+            "Energy?",
+            "The correct way to think about it is light energy in, chemical energy out.",
+        ),
+    ],
+)
+def test_explanatory_correct_wording_is_not_learner_affirmation(stage, learner_message, answer):
+    outcome = finalize_socratic_turn(
+        stage=stage,
+        learner_message=learner_message,
+        answer=answer,
+    )
+    assert outcome.understanding == OBSERVED_ATTEMPT
+    assert outcome.stage == stage
+
+
+def test_consolidated_stage_is_not_demoted_by_a_further_affirmation():
+    outcome = finalize_socratic_turn(
+        stage=CONSOLIDATED,
+        learner_message="It would stop making glucose.",
+        answer="Exactly right, you applied the idea correctly.",
+    )
+    assert outcome.stage == CONSOLIDATED
+    assert outcome.understanding == INFERRED_TRANSFER
+
+
 def test_stuck_learner_never_gets_a_mastery_claim_from_a_positive_reply():
     outcome = finalize_socratic_turn(
         stage=HINT_2,
@@ -309,6 +355,40 @@ def test_repeating_the_same_question_escalates_next_turn():
         answer="What is chlorophyll?",
     )
     assert outcome.stage == HINT_2
+    assert outcome.understanding == OBSERVED_STUCK
+
+
+@pytest.mark.parametrize(
+    ("stage", "expected"),
+    [
+        (UNDERSTANDING_CHECK, WORKED_EXAMPLE),
+        (CONSOLIDATED, UNDERSTANDING_CHECK),
+    ],
+)
+def test_stuck_at_a_check_stage_escalates_support(stage, expected):
+    plan = plan_socratic_turn(
+        stage=stage,
+        previous_question="What is the product?",
+        learner_message="I don't know",
+    )
+    assert plan.stage == expected
+
+
+@pytest.mark.parametrize(
+    ("stage", "expected"),
+    [
+        (UNDERSTANDING_CHECK, WORKED_EXAMPLE),
+        (CONSOLIDATED, UNDERSTANDING_CHECK),
+    ],
+)
+def test_repeated_question_escalates_out_of_a_check_stage(stage, expected):
+    outcome = finalize_socratic_turn(
+        stage=stage,
+        previous_question="What is the product?",
+        learner_message="I think glucose",
+        answer="What is the product?",
+    )
+    assert outcome.stage == expected
     assert outcome.understanding == OBSERVED_STUCK
 
 
