@@ -5,6 +5,13 @@
 import re
 
 from src.agents.tutor import behavior
+from src.agents.tutor.socratic_progression import (
+    SocraticTurnPlan,
+    classify_learner_message,
+    finalize_socratic_turn,
+    hint_level_for_stage,
+    plan_socratic_turn,
+)
 from src.agents.tutor.tutor import TutorSynthesisAgent
 from src.core.memory.truncation import truncate_messages
 from src.graph.state import AgentState
@@ -168,11 +175,70 @@ class TutorNode:
             state.draft = _graceful_no_content_message(state)
             state.confidence = 1.0
             return state
+        plan = self._plan_socratic_turn(state)
         if state.evidence_items and state.token_queue is None:
-            return await self._agentic_call(state)
-        return await self._legacy_call(state)
+            return await self._agentic_call(state, plan)
+        return await self._legacy_call(state, plan)
 
-    async def _legacy_call(self, state: AgentState) -> AgentState:
+    def _plan_socratic_turn(self, state: AgentState) -> SocraticTurnPlan | None:
+        """Advance the persisted Socratic state before the prompt is built."""
+        if not state.socratic_mode:
+            return None
+        if state.socratic_turn_planned:
+            # A revise -> tutor pass for the same learner message: reuse the
+            # first plan (including its pre-finalization stage) instead of
+            # advancing the state machine again.
+            return SocraticTurnPlan(
+                stage=state.socratic_turn_stage,
+                focus=state.socratic_focus or "",
+                previous_question=state.socratic_turn_previous_question,
+                signal=classify_learner_message(state.user_message),
+                guidance=state.socratic_turn_guidance,
+            )
+        plan = plan_socratic_turn(
+            stage=state.socratic_stage,
+            focus=state.socratic_focus,
+            understanding=state.socratic_understanding,
+            previous_question=state.socratic_next_question,
+            learner_message=state.user_message,
+            hint_level=state.hint_level,
+            reveal_answer=state.reveal_answer,
+            topic=state.topic or "",
+        )
+        state.socratic_stage = plan.stage
+        state.socratic_focus = plan.focus
+        state.socratic_turn_guidance = plan.guidance
+        state.socratic_turn_stage = plan.stage
+        state.socratic_turn_previous_question = plan.previous_question
+        state.socratic_turn_planned = True
+        return plan
+
+    def _finalize_socratic_turn(
+        self,
+        state: AgentState,
+        plan: SocraticTurnPlan | None,
+        answer: str,
+    ) -> None:
+        """Record what the tutor's reply implies for the next turn."""
+        if plan is None or state.socratic_turn_finalized:
+            return
+        outcome = finalize_socratic_turn(
+            stage=plan.stage,
+            previous_question=plan.previous_question,
+            learner_message=state.user_message,
+            answer=answer,
+            misconception_detected=state.misconception_detected,
+        )
+        state.socratic_stage = outcome.stage
+        state.socratic_understanding = outcome.understanding
+        if outcome.next_question:
+            state.socratic_next_question = outcome.next_question
+            state.guiding_question = outcome.next_question
+        state.socratic_turn_finalized = True
+
+    async def _legacy_call(
+        self, state: AgentState, plan: SocraticTurnPlan | None = None
+    ) -> AgentState:
         grade_context = f" (Grade {state.grade_level})" if state.grade_level else ""
         lang = state.language
         if lang == "am":
@@ -213,14 +279,20 @@ class TutorNode:
         if memory_block:
             system += memory_block
 
+        if plan is not None:
+            system += "\n\n" + plan.guidance
+
+        effective_hint_level = (
+            hint_level_for_stage(plan.stage) if plan is not None else state.hint_level
+        )
         if state.reveal_answer:
             system += behavior.support_prompt(
-                hint_level=state.hint_level,
+                hint_level=effective_hint_level,
                 reveal_answer=True,
                 reveal_suffix=_CITATION_RULES,
             )
-        elif state.hint_level > 0:
-            system += behavior.support_prompt(hint_level=state.hint_level, reveal_answer=False)
+        elif effective_hint_level > 0:
+            system += behavior.support_prompt(hint_level=effective_hint_level, reveal_answer=False)
         if state.evidence_synthesis:
             system += f"\n\n## Evidence Synthesis\n{state.evidence_synthesis}\n\nUse the above evidence synthesis to ground your answer. "
             system += "Include verbatim quotes from the [Source X] headers. Cite as (Grade X, Unit Y: Title, Section N.N: Name, p. Z)."
@@ -316,10 +388,13 @@ class TutorNode:
         detected, correction = _detect_misconception(content)
         state.misconception_detected = detected
         state.misconception_correction = correction
+        self._finalize_socratic_turn(state, plan, content)
 
         return state
 
-    async def _agentic_call(self, state: AgentState) -> AgentState:
+    async def _agentic_call(
+        self, state: AgentState, plan: SocraticTurnPlan | None = None
+    ) -> AgentState:
         student_misconceptions = []
         if state.misconception_correction:
             student_misconceptions = [state.misconception_correction]
@@ -331,7 +406,7 @@ class TutorNode:
             grade_level=state.grade_level,
             language=state.language,
             socratic_mode=state.socratic_mode,
-            hint_level=state.hint_level,
+            hint_level=(hint_level_for_stage(plan.stage) if plan is not None else state.hint_level),
             reveal_answer=state.reveal_answer,
             learner_profile_block=state.learner_profile_block or "",
             messages=state.messages,
@@ -339,6 +414,7 @@ class TutorNode:
             misconception_detected=state.misconception_detected,
             student_misconceptions=student_misconceptions,
             ungrounded_claims=state.ungrounded_claims,
+            turn_guidance=plan.guidance if plan is not None else "",
         )
 
         state.draft = response.content
@@ -347,10 +423,13 @@ class TutorNode:
         state.teaching_strategy = response.teaching_strategy.value
         state.citation_map = [e.model_dump() for e in response.citation_map]
         state.recommendations = response.recommendations
-        state.misconception_correction = (
-            ", ".join(response.misconceptions_addressed)
-            if response.misconceptions_addressed
-            else state.misconception_correction
-        )
+        detected, correction = _detect_misconception(response.content)
+        if response.misconceptions_addressed:
+            detected = True
+            correction = correction or ", ".join(response.misconceptions_addressed)
+        state.misconception_detected = detected
+        if correction:
+            state.misconception_correction = correction
+        self._finalize_socratic_turn(state, plan, response.content)
 
         return state

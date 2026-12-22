@@ -244,15 +244,16 @@ async def test_agent_hint_prompts_escalate(level):
 
 
 @pytest.mark.asyncio
-async def test_agent_reveal_overrides_hint_prompt_but_keeps_strategy():
+async def test_agent_reveal_overrides_hint_prompt_and_selects_direct_explanation():
     router = CapturingRouter()
     response = await _run_agent(router, socratic_mode=True, hint_level=3, reveal_answer=True)
 
     system = _system(router)
     assert AGENT_REVEAL_PROMPT in system
     assert AGENT_HINT_PROMPTS[3] not in system
-    # Reveal is an explicit override of the *content*, not of the mode flag.
-    assert response.teaching_strategy == TeachingStrategy.SOCRATIC
+    # Reveal is an explicit direct-explanation request: since #131 it
+    # outranks both Socratic mode and hint escalation in the strategy.
+    assert response.teaching_strategy == TeachingStrategy.DIRECT_EXPLANATION
 
 
 @pytest.mark.asyncio

@@ -70,6 +70,16 @@ class AgentState:
     socratic_understanding: str = ""
     socratic_next_question: str = ""
 
+    # The tutor node can run twice in one learner turn (tutor -> verifier ->
+    # revise -> tutor). Socratic progression must advance once per learner
+    # message, not once per node entry, so the first entry caches its guidance
+    # and marks the turn planned/finalized.
+    socratic_turn_guidance: str = ""
+    socratic_turn_stage: str = ""
+    socratic_turn_previous_question: str = ""
+    socratic_turn_planned: bool = False
+    socratic_turn_finalized: bool = False
+
     hint_level: int = 0
     reveal_answer: bool = False
     misconception_detected: bool = False
