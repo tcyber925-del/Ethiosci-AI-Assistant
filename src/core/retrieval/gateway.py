@@ -79,6 +79,9 @@ class RetrievalGateway:
         seen: set[str] = set()
 
         for layer in layers[:max_layers]:
+            if layer == "workspace" and not workspace_id:
+                logger.warning("workspace_layer_requires_workspace_id", query=q[:50])
+                continue
             layer_results = await self._search_layer(
                 q,
                 workspace_id,
@@ -106,14 +109,17 @@ class RetrievalGateway:
 
     @staticmethod
     def _layer_filter(layer: str) -> dict | None:
-        """Scope a layer query by the chunk's ``layer`` metadata field.
+        """Return the vector-store filter for a layer, if one is needed.
 
         The curriculum backend is the broad default store and still holds the
         legacy corpus, which predates the layer metadata field, so it is
-        queried unscoped. Narrower layers (workspace, personal, ...) filter on
-        the field defined in the KMAS layer model.
+        queried unscoped. Workspace ownership lives on the Knowledge Object in
+        the registry (``KnowledgeObject.workspace_id``), not in chunk metadata,
+        so the workspace layer is also queried unscoped and scoped after
+        hydration by ``workspace_id``. Remaining layers use the ``layer``
+        metadata field from the KMAS layer model.
         """
-        if layer == _DEFAULT_LAYER:
+        if layer in (_DEFAULT_LAYER, "workspace"):
             return None
         return {"layer": {"$eq": layer}}
 

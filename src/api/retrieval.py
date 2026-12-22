@@ -59,7 +59,11 @@ async def search(
     limit: int = Query(10, ge=1, le=50),
     layer: list[str] | None = Query(None, description="Layer priority order (highest first)"),
     strategy: str | None = Query(None, description="Retrieval strategy: vector_only or hybrid"),
-    depth: int | None = Query(None, ge=0, description="Maximum number of layers to consult"),
+    depth: int | None = Query(
+        None,
+        ge=0,
+        description="Maximum number of layers to consult; 0 means all layers",
+    ),
     threshold: float | None = Query(
         None, ge=0.0, le=1.0, description="Stop once a layer reaches this score"
     ),

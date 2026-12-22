@@ -575,7 +575,7 @@ class TestRetrievalGatewayPlan:
 
         async def query(embedding, n_results=5, where=None):
             calls.append(where)
-            if where and where.get("layer", {}).get("$eq") == "workspace":
+            if len(calls) == 1:
                 return _vector_payload("workspace cells", "ko-ws", 0.2)
             return _vector_payload("curriculum cells", "ko-cur", 0.4)
 
@@ -599,7 +599,10 @@ class TestRetrievalGatewayPlan:
         )
         results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
 
-        assert calls == [{"layer": {"$eq": "workspace"}}, None]
+        # Workspace ownership is scoped from the registry after hydration, not
+        # from a chunk metadata key, so both layers query the vector store
+        # unscoped and the workspace result still comes first.
+        assert calls == [None, None]
         assert [r.ko_id for r in results] == ["ko-ws", "ko-cur"]
 
     async def test_plan_stops_when_threshold_met(self, monkeypatch):
@@ -640,10 +643,16 @@ class TestRetrievalGatewayPlan:
         from src.core.retrieval.models import RoutingPlan
 
         monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        calls: list[dict | None] = []
+
+        async def query(embedding, n_results=5, where=None):
+            calls.append(where)
+            return _vector_payload()
+
         mock_embedder = AsyncMock()
         mock_embedder.embed_text.return_value = [0.1] * 384
         mock_vs = MagicMock()
-        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_vs.query = AsyncMock(side_effect=query)
         mock_registry = AsyncMock()
         mock_registry.get.return_value = _knowledge_object("ko-1")
 
@@ -653,16 +662,16 @@ class TestRetrievalGatewayPlan:
             registry=mock_registry,
         )
         plan = RoutingPlan(
-            layers=["workspace", "curriculum"],
+            layers=["workspace", "personal", "curriculum"],
             primary_source="kml",
             strategy="vector_only",
-            depth=1,
+            depth=2,
         )
         await gateway.search("cells", "ws-1", limit=5, plan=plan)
 
-        mock_vs.query.assert_awaited_once()
-        _, kwargs = mock_vs.query.call_args
-        assert kwargs["where"] == {"layer": {"$eq": "workspace"}}
+        # depth=2 consults the first two layers only; the personal layer uses
+        # the layer metadata filter while workspace is scoped by ownership.
+        assert calls == [None, {"layer": {"$eq": "personal"}}]
 
     async def test_plan_dedupes_across_layers_keeping_priority(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
@@ -693,6 +702,39 @@ class TestRetrievalGatewayPlan:
 
         assert [r.ko_id for r in results] == ["ko-1"]
         assert mock_vs.query.await_count == 2
+
+    async def test_workspace_layer_skipped_without_workspace_id(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["workspace", "curriculum"],
+            primary_source="kml",
+            strategy="vector_only",
+            depth=2,
+        )
+        await gateway.search("cells", None, limit=5, plan=plan)
+
+        # The workspace layer cannot be scoped without a workspace id, so it
+        # is skipped rather than returning every workspace's chunks.
+        mock_vs.query.assert_awaited_once()
+        _, kwargs = mock_vs.query.call_args
+        assert "where" not in kwargs
 
     async def test_hybrid_strategy_favors_lexical_match(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
@@ -763,6 +805,98 @@ class TestRetrievalGatewayPlan:
         assert len(results) == 1
         _, kwargs = mock_vs.query.call_args
         assert kwargs["n_results"] == 15
+
+
+class TestPGVectorStoreWhereTranslation:
+    async def test_layer_filter_becomes_metadata_predicate(self, monkeypatch):
+        from src.rag import pgvector_store
+
+        executed: list[tuple[str, dict]] = []
+
+        class FakeResult:
+            def fetchall(self):
+                return []
+
+        class FakeSession:
+            async def execute(self, statement, params):
+                executed.append((str(statement), params))
+                return FakeResult()
+
+        class FakeSessionContext:
+            def __init__(self, session):
+                self._session = session
+
+            async def __aenter__(self):
+                return self._session
+
+            async def __aexit__(self, *exc_info):
+                return False
+
+        class FakeFactory:
+            def __init__(self, session):
+                self._session = session
+
+            def __call__(self):
+                return FakeSessionContext(self._session)
+
+        session = FakeSession()
+        monkeypatch.setattr(pgvector_store, "async_session_factory", lambda: FakeFactory(session))
+        store = pgvector_store.PGVectorStore(collection_name="test")
+
+        await store.query(
+            [0.1, 0.2],
+            n_results=5,
+            where={"layer": {"$eq": "workspace"}},
+        )
+
+        sql, params = executed[0]
+        assert "metadata->>'layer'" in sql
+        assert params["layer"] == "workspace"
+
+    async def test_and_filter_translates_every_condition(self, monkeypatch):
+        from src.rag import pgvector_store
+
+        executed: list[tuple[str, dict]] = []
+
+        class FakeResult:
+            def fetchall(self):
+                return []
+
+        class FakeSession:
+            async def execute(self, statement, params):
+                executed.append((str(statement), params))
+                return FakeResult()
+
+        class FakeSessionContext:
+            async def __aenter__(self):
+                return FakeSession()
+
+            async def __aexit__(self, *exc_info):
+                return False
+
+        monkeypatch.setattr(
+            pgvector_store,
+            "async_session_factory",
+            lambda: lambda: FakeSessionContext(),
+        )
+        store = pgvector_store.PGVectorStore(collection_name="test")
+
+        await store.query(
+            [0.1, 0.2],
+            n_results=5,
+            where={
+                "$and": [
+                    {"layer": {"$eq": "workspace"}},
+                    {"grade_level": {"$eq": 9}},
+                ]
+            },
+        )
+
+        sql, params = executed[0]
+        assert "metadata->>'layer'" in sql
+        assert "metadata->>'grade_level'" in sql
+        assert params["layer"] == "workspace"
+        assert params["grade_level"] == "9"
 
 
 class TestCitationFormatter:
