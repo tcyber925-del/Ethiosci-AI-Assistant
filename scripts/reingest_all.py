@@ -21,7 +21,7 @@ async def main():
     embedder = ic.Embedder()
 
     # Recreate collection at 384-dim
-    print("Recreating ChromaDB collection at 384-dim...")
+    print("Recreating pgvector collection at 384-dim...")
     try:
         await store.delete_collection()
         print("  Deleted old collection.")

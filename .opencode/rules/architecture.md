@@ -52,7 +52,7 @@ tutor → hallucination → claim_verifier → route_after_verification
 - **LLMProvider** (`src/llm/providers/base.py`) — Abstract interface. Implementations: `OllamaProvider`, `OpenAIProvider`, `AnthropicProvider`, `OpenRouterProvider`.
 - **ModelRegistry** (`src/llm/registry.py`) — Auto-detects locally installed Ollama models via `/api/tags`.
 - **ModelRouter** (`src/llm/router.py`) — Backward-compatible thin wrapper over `ProviderManager`.
-- **VectorStore** (`src/rag/vector_store.py`) — pgvector wrapper for curriculum retrieval. The optional `MemoryVectorStore` still targets ChromaDB when that dependency is installed; it is not installed in the current image.
+- **VectorStore** (`src/rag/vector_store.py`) — pgvector-backed store for curriculum retrieval (PostgreSQL + pgvector is the only RAG vector backend; ChromaDB was removed).
 - **TieredRateLimiter** (`src/guardrails/input/rate_limiter.py`) — 6 tiers (auth/otp/chat/write/read/internal) with Redis sorted sets.
 - **AppError** (`src/core/errors.py`) — Base class for all structured API errors. Subclasses: `AuthError`, `RateLimitError`, `NotFoundError`, `ValidationError`, etc.
 

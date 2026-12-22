@@ -56,9 +56,8 @@ async def main():
     store = ic.VectorStore()
 
     # Delete and recreate collection at 768-dim
-    print("Recreating ChromaDB collection at 768-dim...")
+    print("Recreating pgvector collection at 768-dim...")
     try:
-        store._get_collection()
         await store.delete_collection()
         print("  Old collection deleted.")
     except Exception as e:
@@ -132,14 +131,14 @@ async def main():
     embeddings = await embed_batch(chunk_texts)
     print(f"  Embeddings done ({time.time()-t0:.1f}s)")
 
-    print("Storing in ChromaDB...")
+    print("Storing in pgvector...")
     await store.add_documents(
         texts=chunk_texts,
         embeddings=embeddings,
         metadatas=metadatas,
         ids=ids,
     )
-    print(f"  Stored {len(chunks)} chunks in ChromaDB")
+    print(f"  Stored {len(chunks)} chunks in pgvector")
 
     print("Rebuilding BM25 index...")
     from src.retrieval.adapter import VectorStoreAdapter
@@ -147,7 +146,7 @@ async def main():
     adapter.build_bm25_index()
 
     count = store.count()
-    print(f"\nDone! {len(chunks)} chunks stored, total ChromaDB: {count}")
+    print(f"\nDone! {len(chunks)} chunks stored, total pgvector: {count}")
 
 if __name__ == "__main__":
     asyncio.run(main())
