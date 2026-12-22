@@ -1,10 +1,12 @@
 from unittest.mock import MagicMock
 
 from src.ingestion.textbook import (
+    derive_topic_from_unit,
     extract_heading,
     extract_page_number,
     extract_pdf_pages,
     extract_section_subtopic,
+    extract_topic,
     extract_unit,
 )
 
@@ -62,9 +64,7 @@ class TestExtractHeadingSection:
 
     def test_extract_section_subtopic(self):
         # When a subtopic heading is present, legacy behavior reports it first
-        sec, sub = extract_section_subtopic(
-            "3.1 Carbohydrates\n\n3.1.1 Monosaccharides\nbody text"
-        )
+        sec, sub = extract_section_subtopic("3.1 Carbohydrates\n\n3.1.1 Monosaccharides\nbody text")
         assert sec == ""
         assert sub == "3.1.1 Monosaccharides"
 
@@ -77,6 +77,29 @@ class TestExtractHeadingSection:
         sec, sub = extract_section_subtopic("3.2 Lipids\nbody text")
         assert sec == "3.2 Lipids"
         assert sub == ""
+
+
+class TestExtractTopic:
+    def test_extract_topic_from_section_heading(self):
+        assert extract_topic("3.1 Carbohydrates\nbody text") == "3.1 Carbohydrates"
+
+    def test_extract_topic_from_topic_heading(self):
+        assert extract_topic("Topic 2: Cell Division\nbody") == "Topic 2: Cell Division"
+
+    def test_extract_topic_from_lesson_heading(self):
+        assert extract_topic("Lesson 4. Genetics\nbody") == "Lesson 4. Genetics"
+
+    def test_extract_topic_empty_when_no_heading(self):
+        assert extract_topic("just some body text") == ""
+
+    def test_derive_topic_from_unit(self):
+        assert derive_topic_from_unit("Unit 3: Biochemical Molecules") == "Biochemical Molecules"
+
+    def test_derive_topic_from_unit_without_colon(self):
+        assert derive_topic_from_unit("Genetics") == "Genetics"
+
+    def test_derive_topic_from_empty_unit(self):
+        assert derive_topic_from_unit("") == ""
 
 
 class TestExtractPdfPages:

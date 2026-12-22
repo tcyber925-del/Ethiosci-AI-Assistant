@@ -17,10 +17,12 @@ from src.core.pipeline.models import PipelineResult
 from src.core.storage.interface import StorageAdapter
 from src.database.models import KnowledgeObject as KnowledgeObjectModel
 from src.ingestion.textbook import (
+    derive_topic_from_unit,
     extract_heading,
     extract_page_number,
     extract_pdf_pages,
     extract_section_subtopic,
+    extract_topic,
     extract_unit,
 )
 from src.rag.vector_store import VectorStore
@@ -167,9 +169,7 @@ class PipelineOrchestrator:
             for page in pages:
                 page_chunks = _chunk_text(page["text"], ko_id)
                 for c in page_chunks:
-                    c["page_number"] = extract_page_number(
-                        page["text"], page["pdf_page"], grade
-                    )
+                    c["page_number"] = extract_page_number(page["text"], page["pdf_page"], grade)
                     c["pdf_page"] = page["pdf_page"]
                     c["source_file"] = source_file
                     chunks.append(c)
@@ -225,24 +225,30 @@ class PipelineOrchestrator:
                 sec, sub = extract_section_subtopic(c["text"])
                 c["section"] = c.get("section") or sec
                 c["subtopic"] = c.get("subtopic") or sub
+            if not c.get("topic"):
+                c["topic"] = extract_topic(c["text"])
 
-        metadatas = [
-            {
-                "knowledge_object_id": c["knowledge_object_id"],
-                "chunk_index": i,
-                "heading": c.get("heading", ""),
-                "topic": ko_meta.get("topic", c.get("topic", "")),
-                "subject": ko_meta.get("subject", c.get("subject", "")),
-                "grade_level": ko_meta.get("grade_level", c.get("grade_level", 0)),
-                "unit": ko_meta.get("unit", c.get("unit", "")),
-                "section": c.get("section", ""),
-                "subtopic": c.get("subtopic", ""),
-                "source_type": ko_meta.get("source_type", c.get("source_type", "")),
-                "source_file": c.get("source_file") or ko_meta.get("source_file", ""),
-                "page_number": c.get("page_number") or 0,
-            }
-            for i, c in enumerate(chunks)
-        ]
+        metadatas = []
+        for i, c in enumerate(chunks):
+            unit = ko_meta.get("unit") or c.get("unit", "")
+            metadatas.append(
+                {
+                    "knowledge_object_id": c["knowledge_object_id"],
+                    "chunk_index": i,
+                    "heading": c.get("heading", ""),
+                    # KO-level topic wins; otherwise fall back to the chunk's
+                    # section heading, then to the unit name.
+                    "topic": ko_meta.get("topic") or c.get("topic") or derive_topic_from_unit(unit),
+                    "subject": ko_meta.get("subject") or c.get("subject", ""),
+                    "grade_level": ko_meta.get("grade_level") or c.get("grade_level", 0),
+                    "unit": unit,
+                    "section": c.get("section", ""),
+                    "subtopic": c.get("subtopic", ""),
+                    "source_type": ko_meta.get("source_type") or c.get("source_type", ""),
+                    "source_file": c.get("source_file") or ko_meta.get("source_file", ""),
+                    "page_number": c.get("page_number") or 0,
+                }
+            )
 
         embeddings = await self._embedder.embed_batch(texts)
         await self._vector_store.add_documents(texts, embeddings, metadatas, chunk_ids)

@@ -170,6 +170,36 @@ def extract_unit(text: str) -> str:
 _SECTION_RE = re.compile(r"(?:^|\n)\s*(\d+\.\d+)(?!\.\d)\s+([A-Z][^\n]{3,80})")
 _SUBTOPIC_RE = re.compile(r"(?:^|\n)\s*(\d+\.\d+\.\d+)\s+([A-Z][^\n]{3,80})")
 
+_TOPIC_PATTERNS = (
+    re.compile(r"(?:^|\n)\s*(\d+\.\d+\s+[A-Z][^\n]{3,80})"),
+    re.compile(r"(?:^|\n)\s*(Topic\s+\d+[:.\s]+[A-Z][^\n]{3,80})"),
+    re.compile(r"(?:^|\n)\s*(Lesson\s+\d+[:.\s]+[A-Z][^\n]{3,80})"),
+)
+
+
+def extract_topic(text: str) -> str:
+    """Extract a topic label from a section/topic/lesson heading in ``text``.
+
+    Mirrors the legacy ingestion script so re-ingested chunks carry the same
+    ``topic`` metadata that topic-filtered retrieval expects.
+    """
+    for pattern in _TOPIC_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
+def derive_topic_from_unit(unit: str) -> str:
+    """Derive a topic name from a unit string.
+
+    ``'Unit 3: Biochemical Molecules'`` becomes ``'Biochemical Molecules'``;
+    strings without a colon are returned unchanged.
+    """
+    if ":" in unit:
+        return unit.split(":", 1)[1].strip()
+    return unit.strip()
+
 
 def extract_section_subtopic(text: str) -> tuple[str, str]:
     """Extract (section, subtopic) from text.
