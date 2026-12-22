@@ -50,20 +50,25 @@ class BM25Index:
         self._corpus: list[list[str]] = []
         self._doc_ids: list[str] = []
         self._metadatas: list[dict] = []
+        # Fingerprint of the vector store this index was built from. Used to
+        # detect stale pickles after re-ingestion or deletion.
+        self._stamp: Optional[str] = None
 
     def build(
         self,
         documents: list[str],
         ids: list[str],
         metadatas: list[dict],
+        stamp: Optional[str] = None,
     ):
         """Build BM25 index from raw documents."""
         self._corpus = [_tokenize(doc) for doc in documents]
         self._doc_ids = ids
         self._metadatas = metadatas
         self._bm25 = BM25Okapi(self._corpus)
+        self._stamp = stamp
         self._save()
-        logger.info("bm25_index_built", num_docs=len(documents))
+        logger.info("bm25_index_built", num_docs=len(documents), stamp=stamp)
 
     def search(
         self,
@@ -137,6 +142,16 @@ class BM25Index:
     def corpus(self) -> list[list[str]]:
         return self._corpus
 
+    @property
+    def stamp(self) -> Optional[str]:
+        return self._stamp
+
+    def is_stale(self, stamp: Optional[str]) -> bool:
+        """True when the persisted/in-memory index was not built from ``stamp``."""
+        if self._bm25 is None:
+            self._load()
+        return self._stamp != stamp
+
     def _save(self):
         os.makedirs(os.path.dirname(self.persist_path) or ".", exist_ok=True)
         with open(self.persist_path, "wb") as f:
@@ -145,6 +160,7 @@ class BM25Index:
                     "corpus": self._corpus,
                     "doc_ids": self._doc_ids,
                     "metadatas": self._metadatas,
+                    "stamp": self._stamp,
                 },
                 f,
             )
@@ -158,8 +174,10 @@ class BM25Index:
         self._corpus = data["corpus"]
         self._doc_ids = data["doc_ids"]
         self._metadatas = data["metadatas"]
+        # Older pickles have no stamp, so they are treated as stale.
+        self._stamp = data.get("stamp")
         self._bm25 = BM25Okapi(self._corpus)
-        logger.info("bm25_index_loaded", num_docs=len(self._corpus))
+        logger.info("bm25_index_loaded", num_docs=len(self._corpus), stamp=self._stamp)
 
     def exists(self) -> bool:
         return os.path.exists(self.persist_path)
@@ -174,4 +192,5 @@ class BM25Index:
         self._corpus = []
         self._doc_ids = []
         self._metadatas = []
+        self._stamp = None
         logger.info("bm25_index_cleared")

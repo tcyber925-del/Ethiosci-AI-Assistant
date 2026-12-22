@@ -165,6 +165,22 @@ class PGVectorStore:
         ids = [str(r[0]) for r in rows]
         return {"documents": documents, "metadatas": metadatas, "ids": ids}
 
+    async def fingerprint(self) -> str:
+        """Cheap signature of the stored chunks, used to detect stale BM25 indexes.
+
+        A count alone misses "delete one grade, add another" re-ingestion, so
+        include the newest ``created_at`` as well.
+        """
+        factory = async_session_factory()
+        async with factory() as session:
+            result = await session.execute(
+                sa_text(
+                    "SELECT COUNT(*), COALESCE(MAX(created_at)::text, '') FROM knowledge_embeddings"
+                )
+            )
+            count, newest = result.one()
+        return f"pgvector:{count}:{newest}"
+
     async def delete_collection(self):
         factory = async_session_factory()
         async with factory() as session:

@@ -203,6 +203,15 @@ class VectorStoreAdapter:
             )
         return retrieved
 
+    async def _store_fingerprint(self) -> str:
+        """Signature of the backing store, compared against the BM25 pickle stamp."""
+        if self.vector_store._use_pgvector:
+            return await self.vector_store._get_pg().fingerprint()
+        collection = self.vector_store._get_collection()
+        if collection is None:
+            return "chroma:none"
+        return f"chroma:{collection.count()}"
+
     async def _bm25_search_raw(
         self,
         query: str,
@@ -212,12 +221,15 @@ class VectorStoreAdapter:
         subject: Optional[str] = None,
     ) -> list[dict]:
         """BM25 search returning raw dicts for merging."""
-        if not self.bm25_index.exists():
+        stamp = await self._store_fingerprint()
+        if not self.bm25_index.exists() or self.bm25_index.is_stale(stamp):
             try:
-                await self.build_bm25_index()
+                await self.build_bm25_index(stamp=stamp)
             except Exception:
                 logger.exception("bm25_lazy_build_failed")
-            if not self.bm25_index.exists():
+            # Never answer from an index that no longer matches the store: a
+            # failed rebuild must not resurrect deleted chunks.
+            if not self.bm25_index.exists() or self.bm25_index.is_stale(stamp):
                 return []
 
         try:
@@ -339,8 +351,11 @@ class VectorStoreAdapter:
     async def count(self) -> int:
         return await self.vector_store.count()
 
-    async def build_bm25_index(self):
+    async def build_bm25_index(self, stamp: Optional[str] = None):
         """Build BM25 index from all documents in the vector store."""
+        if stamp is None:
+            stamp = await self._store_fingerprint()
+
         if self.vector_store._use_pgvector:
             all_docs = await self.vector_store._get_pg().get_all()
         else:
@@ -350,14 +365,16 @@ class VectorStoreAdapter:
                 return
             all_docs = collection.get(include=["documents", "metadatas"])
 
+        # Clear first: an emptied store must not keep serving the old pickle.
+        self.bm25_index.clear()
         if not all_docs["documents"]:
             logger.warning("bm25_build_no_documents")
             return
 
-        self.bm25_index.clear()
         self.bm25_index.build(
             documents=all_docs["documents"],
             ids=all_docs["ids"],
             metadatas=all_docs["metadatas"],
+            stamp=stamp,
         )
-        logger.info("bm25_built_from_store", count=len(all_docs["documents"]))
+        logger.info("bm25_built_from_store", count=len(all_docs["documents"]), stamp=stamp)

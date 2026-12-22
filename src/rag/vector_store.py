@@ -18,6 +18,7 @@ class VectorStore:
 
     def _init_pgvector(self):
         from src.rag.pgvector_store import PGVectorStore
+
         return PGVectorStore(collection_name=self.collection_name)
 
     @property
@@ -43,6 +44,9 @@ class VectorStore:
         where: Optional[dict] = None,
     ) -> dict:
         return await self._pgvector.query(query_embedding, n_results, where)
+
+    async def fingerprint(self) -> str:
+        return await self._pgvector.fingerprint()
 
     async def delete_collection(self):
         return await self._pgvector.delete_collection()
