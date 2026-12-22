@@ -11,6 +11,7 @@ Usage:
     python evaluation/run_all.py --production
     python evaluation/run_all.py --certify
     python evaluation/run_all.py --socratic
+    python evaluation/run_all.py --rag
     python evaluation/run_all.py --all --save-baseline
 """
 
@@ -80,6 +81,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run the Socratic-first regression/evaluation set (deterministic checks)",
     )
+    # RAG retrieval regression gate (BM25 over the curriculum corpus snapshot)
+    parser.add_argument(
+        "--rag",
+        action="store_true",
+        help="Run the offline RAG retrieval regression gate",
+    )
     # Shared
     parser.add_argument(
         "--report-dir",
@@ -126,12 +133,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     has_production_flags = args.production
     has_socratic_flag = args.socratic
+    has_rag_flag = args.rag
     has_any_flag = (
         has_agent_flags
         or has_integration_flags
         or has_benchmark_flags
         or has_production_flags
         or has_socratic_flag
+        or has_rag_flag
         or args.certify
     )
 
@@ -430,6 +439,27 @@ def run_socratic_checks(args: argparse.Namespace) -> int:
     return 0 if summary.deterministic_ok else 1
 
 
+def run_rag_gate(args: argparse.Namespace) -> int:
+    """Run the offline RAG retrieval regression gate."""
+    from evaluation.rag.gate import run_retrieval_gate, write_retrieval_report
+
+    report = run_retrieval_gate()
+    report_path = write_retrieval_report(report, args.report_dir)
+
+    logger.info(
+        "RAG retrieval [%s]: recall@%d=%.3f | MRR=%.3f | hit rate=%.3f",
+        report["retrieval_path"],
+        report["k"],
+        report["metrics"]["recall_at_k"],
+        report["metrics"]["mrr"],
+        report["metrics"]["hit_rate"],
+    )
+    for regression in report["regressions"]:
+        logger.error("RAG retrieval regression: %s", regression)
+    logger.info("RAG retrieval report written to %s", report_path.resolve())
+    return 0 if report["passed"] else 1
+
+
 async def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
@@ -460,8 +490,19 @@ async def main(argv: list[str] | None = None) -> int:
     else:
         socratic_exit = 0
 
+    if args.all or args.rag:
+        rag_exit = run_rag_gate(args)
+    else:
+        rag_exit = 0
+
     return max(
-        agent_exit, integration_exit, benchmark_exit, certify_exit, production_exit, socratic_exit
+        agent_exit,
+        integration_exit,
+        benchmark_exit,
+        certify_exit,
+        production_exit,
+        socratic_exit,
+        rag_exit,
     )
 
 

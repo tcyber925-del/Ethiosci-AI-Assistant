@@ -27,6 +27,20 @@ def test_ragas_module_imports():
     assert callable(_heuristic_eval)
 
 
+def test_eval_path_reports_ragas_when_installed(monkeypatch):
+    from src.evaluation import ragas_test
+
+    monkeypatch.setattr(ragas_test, "_module_available", lambda name: True)
+    assert ragas_test.eval_path() == "ragas"
+
+
+def test_eval_path_reports_heuristic_when_ragas_missing(monkeypatch):
+    from src.evaluation import ragas_test
+
+    monkeypatch.setattr(ragas_test, "_module_available", lambda name: False)
+    assert ragas_test.eval_path() == "heuristic"
+
+
 @pytest.mark.asyncio
 async def test_heuristic_evaluation():
     from src.evaluation.ragas_test import evaluate_with_ragas
