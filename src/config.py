@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     jina_reranker_model: str = "jina-reranker-v3"
     reranker_top_n: int = 30
     reranker_batch_size: int = 64
+    # Legacy/default embedding dimension, used only when the index is empty or
+    # the embedder has not produced a vector yet. Stored chunks record their
+    # actual model and dimension, and queries are validated against those.
     embedding_dimension: int = 2048
 
     fallback_provider: Optional[str] = None

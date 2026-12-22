@@ -10,6 +10,7 @@ from typing import Optional
 import structlog
 
 from src.rag.embedder import Embedder
+from src.rag.embedding_space import EmbeddingDimensionMismatchError
 from src.rag.vector_store import VectorStore
 from src.retrieval.bm25 import BM25Index, get_bm25_index
 from src.retrieval.reranker import Reranker
@@ -117,6 +118,10 @@ class VectorStoreAdapter:
         if not self._dense_unavailable:
             try:
                 dense_results = await self._dense_search_raw(query, fetch_k, filter_obj)
+            except EmbeddingDimensionMismatchError:
+                # A provider/model switch changed the vector size: surface the
+                # actionable error instead of hiding it behind a BM25 fallback.
+                raise
             except Exception:
                 self._dense_unavailable = True
                 logger.warning(

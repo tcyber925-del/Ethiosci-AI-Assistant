@@ -18,6 +18,7 @@ class VectorStore:
 
     def _init_pgvector(self):
         from src.rag.pgvector_store import PGVectorStore
+
         return PGVectorStore(collection_name=self.collection_name)
 
     @property
@@ -33,8 +34,11 @@ class VectorStore:
         embeddings: list[list[float]],
         metadatas: list[dict],
         ids: list[str],
+        embedding_model: str | None = None,
     ):
-        return await self._pgvector.add_documents(texts, embeddings, metadatas, ids)
+        return await self._pgvector.add_documents(
+            texts, embeddings, metadatas, ids, embedding_model=embedding_model
+        )
 
     async def query(
         self,
@@ -43,6 +47,9 @@ class VectorStore:
         where: Optional[dict] = None,
     ) -> dict:
         return await self._pgvector.query(query_embedding, n_results, where)
+
+    async def embedding_dimension(self) -> int:
+        return await self._pgvector.embedding_dimension()
 
     async def delete_collection(self):
         return await self._pgvector.delete_collection()

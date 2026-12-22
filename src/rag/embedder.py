@@ -5,13 +5,14 @@ import structlog
 
 from src.config import settings
 from src.llm.router import ModelRouter
+from src.rag.embedding_space import LOCAL_EMBEDDING_MODEL, configured_embedding_model
 
 logger = structlog.get_logger()
 
 _local_model = None
 _local_backend = None
 
-_LOCAL_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+_LOCAL_MODEL_NAME = LOCAL_EMBEDDING_MODEL
 _LOCAL_BATCH_SIZE = 16
 
 
@@ -57,10 +58,24 @@ class Embedder:
         self.router = router or ModelRouter()
         self._force_ollama = force_ollama
         self._local_dim = settings.embedding_dimension
+        # Identity of the last embedding actually produced. The backend can
+        # change at runtime (OpenRouter key present/absent, fastembed fallback),
+        # so the configured default is only a fallback.
+        self._last_model: str | None = None
+        self._last_dimension: int | None = None
+
+    def _record(self, embeddings: list[list[float]], model: str) -> None:
+        if embeddings:
+            self._last_dimension = len(embeddings[0])
+        self._last_model = model
 
     @property
     def dimension(self) -> int:
-        return self._local_dim
+        return self._last_dimension or self._local_dim
+
+    @property
+    def model_name(self) -> str:
+        return self._last_model or configured_embedding_model(self._force_ollama)
 
     def _get_local_model(self):
         return _get_or_create_local_model()
@@ -70,22 +85,29 @@ class Embedder:
 
     async def embed_text(self, text: str, use_ollama: bool = False) -> list[float]:
         if use_ollama or self._force_ollama:
-            return await self.router.generate_embedding(text)
+            embedding = await self.router.generate_embedding(text)
+            self._record([embedding], settings.ollama_embed_model)
+            return embedding
 
         if self._use_openrouter():
             embeddings = await self.router.generate_embeddings([text])
+            self._record(embeddings, settings.openrouter_embed_model)
             return embeddings[0]
 
         model = self._get_local_model()
         if model:
             loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(None, lambda: _encode(model, [text], batch_size=1)[0])
+            embedding = await loop.run_in_executor(
+                None, lambda: _encode(model, [text], batch_size=1)[0]
+            )
+            self._record([embedding], _LOCAL_MODEL_NAME)
+            return embedding
 
-        return await self.router.generate_embedding(text)
+        embedding = await self.router.generate_embedding(text)
+        self._record([embedding], configured_embedding_model())
+        return embedding
 
-    async def _embed_with_fallback(
-        self, texts: list[str]
-    ) -> list[list[float]]:
+    async def _embed_with_fallback(self, texts: list[str]) -> list[list[float]]:
         """Re-embed a batch one text at a time when the provider dropped items."""
         embeddings: list[list[float]] = []
         for text in texts:
@@ -118,6 +140,7 @@ class Embedder:
                     embeddings = await self._embed_with_fallback(list(chunk))
                 batched.extend(embeddings)
                 gc.collect()
+            self._record(batched, settings.openrouter_embed_model)
             return batched
 
         model = self._get_local_model()
@@ -132,6 +155,7 @@ class Embedder:
                 out.extend(emb)
                 if i % (batch_size * 8) == 0:
                     gc.collect()
+            self._record(out, _LOCAL_MODEL_NAME)
             return out
 
         fallback: list[list[float]] = []

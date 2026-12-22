@@ -245,7 +245,13 @@ class PipelineOrchestrator:
         ]
 
         embeddings = await self._embedder.embed_batch(texts)
-        await self._vector_store.add_documents(texts, embeddings, metadatas, chunk_ids)
+        await self._vector_store.add_documents(
+            texts,
+            embeddings,
+            metadatas,
+            chunk_ids,
+            embedding_model=self._embedder.model_name,
+        )
         logger.info("indexing_complete", ko_id=ko_id, chunk_count=len(chunks))
 
     async def _run_publication(self, ko_id: str) -> None:

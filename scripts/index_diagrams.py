@@ -81,6 +81,7 @@ async def index_diagram_captions(
             embeddings=embeddings,
             metadatas=metadatas,
             ids=ids,
+            embedding_model=adapter.embedder.model_name,
         )
 
         return {"indexed": len(texts), "skipped": skipped}

@@ -8,8 +8,29 @@ from sqlalchemy import text as sa_text
 from src.config import settings
 from src.database.models import KnowledgeEmbedding
 from src.database.session import async_session_factory
+from src.rag.embedding_space import (
+    EmbeddingSpace,
+    configured_embedding_model,
+    validate_embedding_batch,
+    validate_query_space,
+)
 
 logger = structlog.get_logger()
+
+# Group the vectors currently stored by their actual dimension and the model
+# recorded when they were written. array_length() is the ground truth for
+# legacy rows that predate the metadata fields.
+_EMBEDDING_SPACE_SQL = sa_text(
+    """
+    SELECT array_length(embedding, 1) AS dimension,
+           NULLIF(metadata->>'embedding_model', '') AS model,
+           COUNT(*) AS chunk_count
+    FROM knowledge_embeddings
+    WHERE embedding IS NOT NULL
+    GROUP BY 1, 2
+    ORDER BY 1
+    """
+)
 
 
 def _parse_metadata(raw) -> dict:
@@ -47,6 +68,7 @@ class PGVectorStore:
         embeddings: list[list[float]],
         metadatas: list[dict],
         ids: list[str],
+        embedding_model: str | None = None,
     ):
         factory = async_session_factory()
         n = len(texts)
@@ -59,6 +81,9 @@ class PGVectorStore:
                 ids=len(ids),
             )
             n = min(len(texts), len(embeddings), len(metadatas), len(ids))
+        # Reject a batch that mixes dimensions before it reaches the index.
+        validate_embedding_batch(embeddings[:n])
+        resolved_model = embedding_model or configured_embedding_model()
         async with factory() as session:
             for i in range(n):
                 text = texts[i]
@@ -83,11 +108,46 @@ class PGVectorStore:
                         "heading": meta.get("heading", ""),
                         "page_number": meta.get("page_number", 0),
                         "chunk_index": meta.get("chunk_index", i),
+                        # Which embedding space produced this chunk. Queries
+                        # are validated against these fields.
+                        "embedding_model": meta.get("embedding_model") or resolved_model,
+                        "embedding_dimension": len(emb),
                     },
                 )
                 session.add(embedding)
             await session.commit()
-        logger.info("vectors_added_pgvector", count=n)
+        logger.info("vectors_added_pgvector", count=n, embedding_model=resolved_model)
+
+    async def _load_embedding_spaces(self, session) -> list[EmbeddingSpace]:
+        result = await session.execute(_EMBEDDING_SPACE_SQL)
+        spaces: list[EmbeddingSpace] = []
+        for row in result.fetchall():
+            if row[0] is None:
+                continue
+            spaces.append(
+                EmbeddingSpace(
+                    dimension=int(row[0]),
+                    model=row[1],
+                    count=int(row[2] or 0),
+                )
+            )
+        return spaces
+
+    async def embedding_dimension(self) -> int:
+        """Dimension of the stored vectors, for callers that need a placeholder.
+
+        Falls back to the configured dimension on an empty index and refuses a
+        mixed index, where no single placeholder could be correct.
+        """
+        factory = async_session_factory()
+        async with factory() as session:
+            spaces = await self._load_embedding_spaces(session)
+        dimensions = {space.dimension for space in spaces}
+        if not dimensions:
+            return settings.embedding_dimension
+        dimension = next(iter(dimensions))
+        validate_query_space(dimension, spaces)
+        return dimension
 
     async def query(
         self,
@@ -96,6 +156,7 @@ class PGVectorStore:
         where: Optional[dict] = None,
     ) -> dict:
         factory = async_session_factory()
+        query_dimension = len(query_embedding)
         emb_str = f"[{','.join(str(x) for x in query_embedding)}]"
 
         wheres = ["1=1"]
@@ -120,19 +181,23 @@ class PGVectorStore:
                             )
                         params[key] = str(value)
 
-        sql = sa_text(
-            f"""
-            SELECT id, content, metadata, knowledge_object_id,
-                   CAST(embedding AS vector({settings.embedding_dimension}))
-                       <=> CAST(:query_vec AS vector({settings.embedding_dimension})) AS distance
-            FROM knowledge_embeddings
-            WHERE {" AND ".join(wheres)}
-            ORDER BY distance
-            LIMIT :limit
-            """
-        )
-
         async with factory() as session:
+            spaces = await self._load_embedding_spaces(session)
+            validate_query_space(query_dimension, spaces)
+            # The stored dimension is authoritative; the global
+            # EMBEDDING_DIMENSION setting may be stale after a provider switch.
+            dimension = query_dimension
+            sql = sa_text(
+                f"""
+                SELECT id, content, metadata, knowledge_object_id,
+                       CAST(embedding AS vector({dimension}))
+                           <=> CAST(:query_vec AS vector({dimension})) AS distance
+                FROM knowledge_embeddings
+                WHERE {" AND ".join(wheres)}
+                ORDER BY distance
+                LIMIT :limit
+                """
+            )
             result = await session.execute(sql, params)
             rows = result.fetchall()
 

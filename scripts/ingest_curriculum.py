@@ -905,6 +905,7 @@ async def process_file(
             embeddings=embeddings,
             metadatas=metadatas,
             ids=ids,
+            embedding_model=embedder.model_name,
         )
         print(f"    Stored {len(chunks)} chunks in vector store")
         return len(chunks)

@@ -80,7 +80,13 @@ async def main():
         embeddings = await embedder.embed_batch(texts)
         print(f"  Embeddings: {time.time()-t0:.1f}s", flush=True)
 
-        await store.add_documents(texts=texts, embeddings=embeddings, metadatas=metadatas, ids=ids)
+        await store.add_documents(
+            texts=texts,
+            embeddings=embeddings,
+            metadatas=metadatas,
+            ids=ids,
+            embedding_model=embedder.model_name,
+        )
         print(f"  Stored {len(chunks)} chunks\n")
 
     # Process grade 10 from OCR JSON
@@ -123,7 +129,13 @@ async def main():
         embeddings = await embedder.embed_batch(texts)
         print(f"  Embeddings: {time.time()-t0:.1f}s", flush=True)
 
-        await store.add_documents(texts=texts, embeddings=embeddings, metadatas=metadatas, ids=ids)
+        await store.add_documents(
+            texts=texts,
+            embeddings=embeddings,
+            metadatas=metadatas,
+            ids=ids,
+            embedding_model=embedder.model_name,
+        )
         print(f"  Stored {len(chunks)} chunks")
 
     # BM25 rebuild
