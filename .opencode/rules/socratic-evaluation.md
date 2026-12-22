@@ -47,6 +47,9 @@ Rules:
 - Explicit hint levels from the client are a floor, not a ceiling.
 - State is per topic, so a topic switch starts from `guided_discovery` unless
   a row already exists for that topic.
+- Known follow-up: learner-signal phrase matching is English-only. Amharic
+  (and mixed-language) parity is deferred until the learner-signal classifier
+  is localized.
 
 ## Layout
 
