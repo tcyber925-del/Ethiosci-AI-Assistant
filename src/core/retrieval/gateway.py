@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING
 
 import structlog
 
 from src.config import settings
 from src.core.retrieval.jina_reranker import JinaReranker
-from src.core.retrieval.models import RetrievalResult, TextMatch
+from src.core.retrieval.models import RetrievalResult, RoutingPlan, TextMatch
 from src.core.retrieval.ranking import TrustRanker
 
 if TYPE_CHECKING:
@@ -16,6 +17,14 @@ if TYPE_CHECKING:
     from src.rag.vector_store import VectorStore
 
 logger = structlog.get_logger()
+
+_DEFAULT_LAYER = "curriculum"
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+# How many candidates to pull per layer for each strategy. The legacy
+# "vector_only" multiplier is unchanged at 3.
+_STRATEGY_CANDIDATE_MULTIPLIER = {"vector_only": 3, "hybrid": 6}
+_SUPPORTED_STRATEGIES = frozenset(_STRATEGY_CANDIDATE_MULTIPLIER)
 
 
 class RetrievalGateway:
@@ -40,12 +49,93 @@ class RetrievalGateway:
         q: str,
         workspace_id: str | None,
         limit: int = 10,
+        plan: RoutingPlan | None = None,
+    ) -> list[RetrievalResult]:
+        """Search the KML store, optionally following a caller-supplied plan.
+
+        With no plan this keeps the legacy single-query behavior. With a plan,
+        layers are queried in priority order and the walk stops as soon as a
+        layer satisfies ``plan.threshold``.
+        """
+        if plan is None:
+            return await self._search_layer(q, workspace_id, limit)
+        return await self._search_plan(q, workspace_id, limit, plan)
+
+    async def _search_plan(
+        self,
+        q: str,
+        workspace_id: str | None,
+        limit: int,
+        plan: RoutingPlan,
+    ) -> list[RetrievalResult]:
+        layers = plan.layers or (["workspace"] if workspace_id else [_DEFAULT_LAYER])
+        strategy = plan.strategy or "vector_only"
+        if strategy not in _SUPPORTED_STRATEGIES:
+            logger.warning("unsupported_retrieval_strategy", strategy=strategy)
+            strategy = "vector_only"
+
+        max_layers = len(layers) if plan.depth <= 0 else min(plan.depth, len(layers))
+        collected: list[RetrievalResult] = []
+        seen: set[str] = set()
+
+        for layer in layers[:max_layers]:
+            layer_results = await self._search_layer(
+                q,
+                workspace_id,
+                limit,
+                where=self._layer_filter(layer),
+                strategy=strategy,
+            )
+            for result in layer_results:
+                if result.ko_id in seen:
+                    continue
+                seen.add(result.ko_id)
+                collected.append(result)
+
+            best_score = max((r.score for r in layer_results), default=0.0)
+            if plan.threshold > 0 and best_score >= plan.threshold:
+                logger.info(
+                    "retrieval_sufficiency_met",
+                    layer=layer,
+                    score=best_score,
+                    threshold=plan.threshold,
+                )
+                break
+
+        return collected[:limit]
+
+    @staticmethod
+    def _layer_filter(layer: str) -> dict | None:
+        """Scope a layer query by the chunk's ``layer`` metadata field.
+
+        The curriculum backend is the broad default store and still holds the
+        legacy corpus, which predates the layer metadata field, so it is
+        queried unscoped. Narrower layers (workspace, personal, ...) filter on
+        the field defined in the KMAS layer model.
+        """
+        if layer == _DEFAULT_LAYER:
+            return None
+        return {"layer": {"$eq": layer}}
+
+    async def _search_layer(
+        self,
+        q: str,
+        workspace_id: str | None,
+        limit: int,
+        where: dict | None = None,
+        strategy: str = "vector_only",
     ) -> list[RetrievalResult]:
         query_embedding = await self._embedder.embed_text(q)
-        raw = await self._vector_store.query(
-            query_embedding,
-            n_results=limit * 3,
-        )
+        multiplier = _STRATEGY_CANDIDATE_MULTIPLIER.get(strategy, 3)
+        n_results = limit * multiplier
+        if where is None:
+            raw = await self._vector_store.query(query_embedding, n_results=n_results)
+        else:
+            raw = await self._vector_store.query(
+                query_embedding,
+                n_results=n_results,
+                where=where,
+            )
         if not raw["documents"]:
             return []
 
@@ -106,4 +196,21 @@ class RetrievalGateway:
             )
 
         results = self._ranker.rerank(results, workspace_id=workspace_id)
+        if strategy == "hybrid":
+            results = self._fuse_lexical(q, results)
         return results[:limit]
+
+    @staticmethod
+    def _fuse_lexical(query: str, results: list[RetrievalResult]) -> list[RetrievalResult]:
+        """Blend dense scores with query-term overlap for the hybrid strategy."""
+        query_terms = set(_TOKEN_RE.findall(query.lower()))
+        if not query_terms:
+            return results
+        fused: list[RetrievalResult] = []
+        for result in results:
+            text = " ".join([result.title, *(match.text for match in result.matches)])
+            text_terms = set(_TOKEN_RE.findall(text.lower()))
+            overlap = len(query_terms & text_terms) / len(query_terms)
+            score = round(0.7 * result.score + 0.3 * overlap, 6)
+            fused.append(result.model_copy(update={"score": score}))
+        return sorted(fused, key=lambda r: r.score, reverse=True)

@@ -507,6 +507,264 @@ class TestRetrievalGateway:
         assert results[0].matches[0].score == pytest.approx(1.0 - 0.1)
 
 
+def _vector_payload(
+    document: str = "cell biology",
+    ko_id: str = "ko-1",
+    distance: float = 0.1,
+) -> dict:
+    return {
+        "documents": [document],
+        "metadatas": [{"knowledge_object_id": ko_id, "chunk_index": 0}],
+        "distances": [distance],
+        "ids": [f"{ko_id}:chunk:0"],
+    }
+
+
+def _knowledge_object(
+    ko_id: str,
+    title: str = "Cell Biology",
+    workspace_id: str = "ws-1",
+    metadata: dict | None = None,
+):
+    from unittest.mock import MagicMock
+
+    return MagicMock(
+        id=ko_id,
+        title=title,
+        content_type="pdf",
+        workspace_id=workspace_id,
+        metadata=metadata or {},
+    )
+
+
+class TestRetrievalGatewayPlan:
+    async def test_search_without_plan_keeps_single_unfiltered_query(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        results = await gateway.search(q="biology", workspace_id=None, limit=10)
+
+        assert len(results) == 1
+        mock_vs.query.assert_awaited_once()
+        _, kwargs = mock_vs.query.call_args
+        assert "where" not in kwargs
+        assert kwargs["n_results"] == 30
+
+    async def test_plan_queries_layers_in_priority_order(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        calls: list[dict | None] = []
+
+        async def query(embedding, n_results=5, where=None):
+            calls.append(where)
+            if where and where.get("layer", {}).get("$eq") == "workspace":
+                return _vector_payload("workspace cells", "ko-ws", 0.2)
+            return _vector_payload("curriculum cells", "ko-cur", 0.4)
+
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(side_effect=query)
+        mock_registry = AsyncMock()
+        mock_registry.get.side_effect = lambda ko_id: _knowledge_object(ko_id, title=ko_id)
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["workspace", "curriculum"],
+            primary_source="kml",
+            strategy="vector_only",
+            depth=2,
+        )
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        assert calls == [{"layer": {"$eq": "workspace"}}, None]
+        assert [r.ko_id for r in results] == ["ko-ws", "ko-cur"]
+
+    async def test_plan_stops_when_threshold_met(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload("workspace cells", "ko-ws", 0.1))
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-ws")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["workspace", "curriculum"],
+            primary_source="kml",
+            strategy="vector_only",
+            depth=2,
+            threshold=0.8,
+        )
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        assert len(results) == 1
+        mock_vs.query.assert_awaited_once()
+
+    async def test_plan_depth_limits_layers(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["workspace", "curriculum"],
+            primary_source="kml",
+            strategy="vector_only",
+            depth=1,
+        )
+        await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        mock_vs.query.assert_awaited_once()
+        _, kwargs = mock_vs.query.call_args
+        assert kwargs["where"] == {"layer": {"$eq": "workspace"}}
+
+    async def test_plan_dedupes_across_layers_keeping_priority(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload("same cells", "ko-1", 0.2))
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["workspace", "curriculum"],
+            primary_source="kml",
+            strategy="vector_only",
+            depth=2,
+        )
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        assert [r.ko_id for r in results] == ["ko-1"]
+        assert mock_vs.query.await_count == 2
+
+    async def test_hybrid_strategy_favors_lexical_match(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        raw = {
+            "documents": ["physics motion", "cell biology"],
+            "metadatas": [
+                {"knowledge_object_id": "ko-phys", "chunk_index": 0},
+                {"knowledge_object_id": "ko-bio", "chunk_index": 0},
+            ],
+            "distances": [0.2, 0.2],
+            "ids": ["ko-phys:chunk:0", "ko-bio:chunk:0"],
+        }
+        titles = {"ko-phys": "Physics", "ko-bio": "Cell Biology"}
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=raw)
+        mock_registry = AsyncMock()
+        mock_registry.get.side_effect = lambda ko_id: _knowledge_object(ko_id, title=titles[ko_id])
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["curriculum"],
+            primary_source="kml",
+            strategy="hybrid",
+            depth=1,
+        )
+        results = await gateway.search("cell biology", "ws-1", limit=5, plan=plan)
+
+        assert [r.ko_id for r in results] == ["ko-bio", "ko-phys"]
+
+    async def test_unknown_strategy_falls_back_to_vector_only(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["curriculum"],
+            primary_source="kml",
+            strategy="does_not_exist",
+            depth=1,
+        )
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        assert len(results) == 1
+        _, kwargs = mock_vs.query.call_args
+        assert kwargs["n_results"] == 15
+
+
 class TestCitationFormatter:
     def test_format_badge_high(self):
         from src.core.retrieval.citation import CitationFormatter
@@ -670,6 +928,53 @@ class TestRetrievalAPI:
             resp = await client.get("/api/v1/retrieval/search")
             assert resp.status_code == 422
 
+    async def test_search_forwards_plan_when_requested(self):
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+
+        mock_gateway = AsyncMock()
+        mock_gateway.search.return_value = []
+        mock_builder = MagicMock()
+        mock_builder.build.return_value = {
+            "query": "biology",
+            "sources": [],
+            "total_results": 0,
+            "degraded": False,
+        }
+
+        app = FastAPI()
+        import src.api.retrieval as retrieval_module
+
+        app.include_router(retrieval_module.router)
+
+        with (
+            patch.object(retrieval_module, "_get_gateway", return_value=mock_gateway),
+            patch.object(retrieval_module, "_get_builder", return_value=mock_builder),
+        ):
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.get(
+                    "/api/v1/retrieval/search",
+                    params=[
+                        ("q", "biology"),
+                        ("workspace_id", "ws-1"),
+                        ("layer", "workspace"),
+                        ("layer", "curriculum"),
+                        ("strategy", "hybrid"),
+                        ("depth", "2"),
+                        ("threshold", "0.5"),
+                    ],
+                )
+                assert resp.status_code == 200
+
+        plan = mock_gateway.search.await_args.kwargs["plan"]
+        assert plan.layers == ["workspace", "curriculum"]
+        assert plan.strategy == "hybrid"
+        assert plan.depth == 2
+        assert plan.threshold == pytest.approx(0.5)
+
 
 class TestKnowledgeRouter:
     def test_route_with_workspace(self):
@@ -678,8 +983,10 @@ class TestKnowledgeRouter:
         router = KnowledgeRouter()
         plan = router.route(query="biology", workspace_id="ws-1")
         assert plan.primary_source == "kml"
-        assert "workspace" in plan.layers
-        assert plan.strategy == "vector_only"
+        assert plan.layers == ["workspace", "curriculum"]
+        assert plan.strategy == "hybrid"
+        assert plan.depth == 2
+        assert plan.threshold == pytest.approx(0.75)
 
     def test_route_without_workspace(self):
         from src.core.retrieval.router import KnowledgeRouter
@@ -687,8 +994,41 @@ class TestKnowledgeRouter:
         router = KnowledgeRouter()
         plan = router.route(query="biology")
         assert plan.primary_source == "legacy"
-        assert "curriculum" in plan.layers
+        assert plan.layers == ["curriculum"]
         assert plan.strategy == "vector_only"
+        assert plan.depth == 1
+
+    def test_route_accepts_planner_override(self):
+        from src.core.retrieval.models import RoutingPlan
+        from src.core.retrieval.router import KnowledgeRouter
+
+        router = KnowledgeRouter()
+        override = RoutingPlan(
+            layers=["personal", "workspace"],
+            primary_source="kml",
+            strategy="vector_only",
+            depth=1,
+            threshold=0.5,
+        )
+        plan = router.route(query="biology", workspace_id="ws-1", plan=override)
+        assert plan is override
+
+    async def test_route_and_search_forwards_plan_to_gateway(self):
+        from unittest.mock import AsyncMock
+
+        from src.core.retrieval.router import KnowledgeRouter
+
+        mock_gateway = AsyncMock()
+        mock_gateway.search.return_value = []
+        router = KnowledgeRouter(gateway=mock_gateway)
+
+        await router.route_and_search(query="biology", workspace_id="ws-1", limit=3)
+
+        mock_gateway.search.assert_awaited_once()
+        kwargs = mock_gateway.search.await_args.kwargs
+        assert kwargs["limit"] == 3
+        assert kwargs["plan"].layers == ["workspace", "curriculum"]
+        assert kwargs["plan"].strategy == "hybrid"
 
     async def test_route_and_search_kml(self):
         from unittest.mock import AsyncMock
