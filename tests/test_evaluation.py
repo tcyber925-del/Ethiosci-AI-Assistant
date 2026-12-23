@@ -27,11 +27,29 @@ def test_ragas_module_imports():
     assert callable(_heuristic_eval)
 
 
-@pytest.mark.asyncio
-async def test_heuristic_evaluation():
-    from src.evaluation.ragas_test import evaluate_with_ragas
+def test_eval_path_reports_ragas_when_installed(monkeypatch):
+    from src.evaluation import ragas_test
 
-    results = await evaluate_with_ragas(
+    monkeypatch.setattr(ragas_test, "_module_available", lambda name: True)
+    assert ragas_test.eval_path() == "ragas"
+
+
+def test_eval_path_reports_heuristic_when_ragas_missing(monkeypatch):
+    from src.evaluation import ragas_test
+
+    monkeypatch.setattr(ragas_test, "_module_available", lambda name: False)
+    assert ragas_test.eval_path() == "heuristic"
+
+
+@pytest.mark.asyncio
+async def test_heuristic_evaluation(monkeypatch):
+    from src.evaluation import ragas_test
+
+    # Force the heuristic path: if ragas/datasets happen to be installed in a
+    # developer environment this test must not make a real (network) Ragas run.
+    monkeypatch.setattr(ragas_test, "_module_available", lambda name: False)
+
+    results = await ragas_test.evaluate_with_ragas(
         questions=["What is a cell?"],
         answers=["A cell is the basic unit of life."],
         contexts=[["The cell is the basic unit of life in all living organisms."]],
