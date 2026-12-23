@@ -14,6 +14,21 @@ if TYPE_CHECKING:
 WORKSPACE_SUFFICIENCY_THRESHOLD = 0.75
 
 
+def workspace_only_plan() -> RoutingPlan:
+    """Plan limited to the workspace layer.
+
+    Grounding callers that inject "workspace context" must not receive the
+    global curriculum fallback: it would be mislabelled as workspace material
+    and can crowd workspace results out of the top-k.
+    """
+    return RoutingPlan(
+        layers=["workspace"],
+        primary_source="kml",
+        strategy="hybrid",
+        depth=1,
+    )
+
+
 def create_knowledge_router() -> "KnowledgeRouter":
     """Build a workspace-capable router (KML gateway) for AI components."""
     from src.config import settings
@@ -91,6 +106,7 @@ class KnowledgeRouter:
                 workspace_id=workspace_id,
                 limit=limit,
                 plan=resolved,
+                user_id=user_id,
             )
             return results
         return []

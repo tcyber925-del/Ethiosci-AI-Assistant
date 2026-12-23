@@ -12,6 +12,7 @@ from src.core.retrieval.models import RetrievalResult, RoutingPlan, TextMatch
 from src.core.retrieval.ranking import TrustRanker
 
 if TYPE_CHECKING:
+    from src.core.knowledge_registry.models import KnowledgeObject
     from src.core.knowledge_registry.service import KnowledgeRegistry
     from src.rag.embedder import Embedder
     from src.rag.vector_store import VectorStore
@@ -32,12 +33,18 @@ _SUPPORTED_LAYERS = frozenset(
 # Layers whose content is global (not owned by a workspace). Legacy chunks
 # predate the layer metadata field, so they are treated as curriculum.
 _GLOBAL_LAYERS = frozenset({"platform", "curriculum", "external"})
+# Layers owned by a single user inside a workspace. They require an owner
+# (user) scope; a workspace alone must never expose them.
+_USER_LAYERS = frozenset({"personal", "memory"})
+# Layers scoped to a workspace (organization is the tenant-level layer).
+_WORKSPACE_LAYERS = frozenset({_WORKSPACE_LAYER, "organization"})
 
 # How candidates are scoped after hydration from the registry. The registry
 # maps a NULL workspace to "", so global curriculum objects are distinguishable
 # from workspace/personal ones.
 _SCOPE_WORKSPACE = "workspace"
 _SCOPE_GLOBAL = "global"
+_SCOPE_OWNER = "owner"
 _SCOPE_ANY = "any"
 
 # How many candidates to pull per layer for each strategy. The legacy
@@ -69,17 +76,25 @@ class RetrievalGateway:
         workspace_id: str | None,
         limit: int = 10,
         plan: RoutingPlan | None = None,
+        user_id: str | None = None,
     ) -> list[RetrievalResult]:
         """Search the KML store, optionally following a caller-supplied plan.
 
         With no plan this keeps the legacy single-query behavior. With a plan,
         layers are queried in priority order and the walk stops as soon as a
-        layer satisfies ``plan.threshold``.
+        layer satisfies ``plan.threshold``. ``user_id`` is the owner scope for
+        user-owned layers (``personal``/``memory``).
         """
         if plan is None:
             scope = _SCOPE_WORKSPACE if workspace_id else _SCOPE_ANY
-            return await self._search_layer(q, workspace_id, limit, scope=scope)
-        return await self._search_plan(q, workspace_id, limit, plan)
+            return await self._search_layer(
+                q,
+                workspace_id,
+                limit,
+                scope=scope,
+                owner_id=user_id,
+            )
+        return await self._search_plan(q, workspace_id, limit, plan, user_id=user_id)
 
     async def _search_plan(
         self,
@@ -87,6 +102,7 @@ class RetrievalGateway:
         workspace_id: str | None,
         limit: int,
         plan: RoutingPlan,
+        user_id: str | None = None,
     ) -> list[RetrievalResult]:
         layers = plan.layers or ([_WORKSPACE_LAYER] if workspace_id else [_DEFAULT_LAYER])
         strategy = plan.strategy or "vector_only"
@@ -107,19 +123,31 @@ class RetrievalGateway:
                 logger.warning("unsupported_retrieval_layer", layer=layer)
                 continue
             # Only global layers may be queried without an owner scope. A
-            # personal/memory/organization request without a workspace would
-            # otherwise match every tenant's objects for that layer.
-            if layer not in _GLOBAL_LAYERS and not workspace_id:
-                logger.warning(
-                    "layer_requires_workspace_id",
-                    layer=layer,
-                    query_length=len(q),
-                )
-                continue
+            # personal/memory request without a user would otherwise match
+            # every user's objects, and workspace/organization needs a
+            # workspace.
             if layer in _GLOBAL_LAYERS:
                 scope = _SCOPE_GLOBAL
-            else:
+            elif layer in _USER_LAYERS:
+                if not user_id:
+                    logger.warning(
+                        "layer_requires_user_scope",
+                        layer=layer,
+                        query_length=len(q),
+                    )
+                    continue
+                scope = _SCOPE_OWNER
+            elif layer in _WORKSPACE_LAYERS:
+                if not workspace_id:
+                    logger.warning(
+                        "layer_requires_workspace_id",
+                        layer=layer,
+                        query_length=len(q),
+                    )
+                    continue
                 scope = _SCOPE_WORKSPACE
+            else:
+                continue
             layer_results = await self._search_layer(
                 q,
                 workspace_id,
@@ -127,6 +155,8 @@ class RetrievalGateway:
                 where=self._layer_filter(layer, workspace_id),
                 strategy=strategy,
                 scope=scope,
+                owner_id=user_id,
+                requested_layer=layer,
                 query_embedding=query_embedding,
             )
             for result in layer_results:
@@ -227,6 +257,8 @@ class RetrievalGateway:
         where: dict | None = None,
         strategy: str = "vector_only",
         scope: str = _SCOPE_WORKSPACE,
+        owner_id: str | None = None,
+        requested_layer: str | None = None,
         query_embedding: list[float] | None = None,
     ) -> list[RetrievalResult]:
         if query_embedding is None:
@@ -254,6 +286,11 @@ class RetrievalGateway:
         seen: dict[str, dict] = {}
         for i in range(len(raw["documents"])):
             ko_id = raw["metadatas"][i].get("knowledge_object_id", "")
+            if not ko_id:
+                # Legacy curriculum chunks predate the Knowledge Object registry
+                # and carry no ko id. They cannot be hydrated or scoped, so skip
+                # them instead of passing "" to the registry (UUID("") raises).
+                continue
             if rerank_scores is not None and i < len(rerank_scores):
                 rs = rerank_scores[i]
                 if rs > 0:
@@ -276,10 +313,21 @@ class RetrievalGateway:
 
         results: list[RetrievalResult] = []
         for entry in seen.values():
-            ko = await self._registry.get(entry["ko_id"])
+            try:
+                ko = await self._registry.get(entry["ko_id"])
+            except ValueError:
+                # A malformed legacy id cannot identify a Knowledge Object.
+                logger.warning("invalid_knowledge_object_id_in_chunk")
+                continue
             if ko is None:
                 continue
-            if not self._in_scope(ko.workspace_id, workspace_id, scope):
+            if not self._in_scope(
+                ko,
+                workspace_id,
+                scope,
+                owner_id=owner_id,
+                requested_layer=requested_layer,
+            ):
                 continue
             enrichment_raw = ko.metadata.get("enrichment") if ko.metadata else None
             enrichment = None
@@ -306,17 +354,51 @@ class RetrievalGateway:
         return results[:limit]
 
     @staticmethod
-    def _in_scope(ko_workspace_id: str, workspace_id: str | None, scope: str) -> bool:
+    def _in_scope(
+        ko: KnowledgeObject,
+        workspace_id: str | None,
+        scope: str,
+        owner_id: str | None = None,
+        requested_layer: str | None = None,
+    ) -> bool:
         """Whether a hydrated Knowledge Object belongs to the requested layer.
 
         The registry maps a NULL workspace to "", so ``_SCOPE_GLOBAL`` keeps
         only global content and never leaks another workspace's documents into
-        the curriculum fallback.
+        the curriculum fallback. ``_SCOPE_OWNER`` is the personal/memory scope
+        and requires the caller's user id to match the object's owner.
+
+        The object's *current* layer metadata is checked here rather than
+        trusting the chunk metadata used for the vector filter: a Knowledge
+        Object can be reclassified after ingestion (``update_metadata`` does
+        not reindex its chunks), so a stale workspace-tagged chunk must not
+        resurface a now-personal object through a workspace query.
         """
+        ko_layer = (ko.metadata or {}).get("layer", "") or ""
         if scope == _SCOPE_GLOBAL:
-            return not ko_workspace_id
+            if ko.workspace_id:
+                return False
+            return not requested_layer or not ko_layer or ko_layer == requested_layer
+        if scope == _SCOPE_OWNER:
+            if not owner_id or ko.owner_id != owner_id:
+                return False
+            if workspace_id and ko.workspace_id != workspace_id:
+                return False
+            return not requested_layer or not ko_layer or ko_layer == requested_layer
         if scope == _SCOPE_WORKSPACE and workspace_id:
-            return ko_workspace_id == workspace_id
+            if ko.workspace_id != workspace_id:
+                return False
+            # User-owned layers never surface in a workspace-wide query, even
+            # when the chunk's layer metadata is stale.
+            if ko_layer in _USER_LAYERS:
+                return False
+            # Legacy objects without layer metadata stay compatible; anything
+            # tagged with another layer is rejected.
+            return not requested_layer or not ko_layer or ko_layer == requested_layer
+        # Unfiltered legacy query: still never expose another user's
+        # personal/memory objects.
+        if ko_layer in _USER_LAYERS and ko.owner_id != owner_id:
+            return False
         return True
 
     @staticmethod

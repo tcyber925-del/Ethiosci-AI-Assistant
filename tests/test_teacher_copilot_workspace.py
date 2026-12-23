@@ -98,7 +98,7 @@ class TestAssessmentGrounding:
         )
 
         class FakeRouter:
-            async def route_and_search(self, query, workspace_id=None, limit=10):
+            async def route_and_search(self, query, workspace_id=None, limit=10, plan=None):
                 return [result]
 
         generate = AsyncMock(

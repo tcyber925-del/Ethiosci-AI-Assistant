@@ -3,12 +3,17 @@ from __future__ import annotations
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.api.auth import get_current_user
 from src.core.knowledge_registry.service import KnowledgeRegistry
 from src.core.retrieval.evidence_package import EvidencePackageBuilder
 from src.core.retrieval.gateway import RetrievalGateway
 from src.core.retrieval.models import EvidencePackage, RoutingPlan
+from src.core.workspace.dependencies import resolve_workspace_access
+from src.database.models import User
+from src.database.session import get_session
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/v1/retrieval", tags=["retrieval"])
@@ -69,9 +74,15 @@ async def search(
     threshold: float | None = Query(
         None, ge=0.0, le=1.0, description="Stop once a layer reaches this score"
     ),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
 ):
     gateway = _get_gateway()
-    workspace = str(workspace_id) if workspace_id else None
+    workspace = await resolve_workspace_access(
+        str(workspace_id) if workspace_id else None,
+        current_user,
+        session,
+    )
     plan: RoutingPlan | None = None
     if any(value is not None for value in (layer, strategy, depth, threshold)):
         layers = layer or (["workspace", "curriculum"] if workspace else ["curriculum"])
@@ -84,8 +95,19 @@ async def search(
         )
 
     if plan is None:
-        results = await gateway.search(q=q, workspace_id=workspace, limit=limit)
+        results = await gateway.search(
+            q=q,
+            workspace_id=workspace,
+            limit=limit,
+            user_id=str(current_user.id),
+        )
     else:
-        results = await gateway.search(q=q, workspace_id=workspace, limit=limit, plan=plan)
+        results = await gateway.search(
+            q=q,
+            workspace_id=workspace,
+            limit=limit,
+            plan=plan,
+            user_id=str(current_user.id),
+        )
     pkg = _get_builder().build(query=q, results=results)
     return pkg

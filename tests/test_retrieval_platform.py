@@ -1,3 +1,5 @@
+from uuid import UUID
+
 import pytest
 
 from src.core.retrieval.models import (
@@ -529,6 +531,7 @@ def _knowledge_object(
     title: str = "Cell Biology",
     workspace_id: str = "ws-1",
     metadata: dict | None = None,
+    owner_id: str = "user-1",
 ):
     from unittest.mock import MagicMock
 
@@ -537,6 +540,7 @@ def _knowledge_object(
         title=title,
         content_type="pdf",
         workspace_id=workspace_id,
+        owner_id=owner_id,
         metadata=metadata or {},
     )
 
@@ -705,7 +709,7 @@ class TestRetrievalGatewayPlan:
             strategy="vector_only",
             depth=2,
         )
-        await gateway.search("cells", "ws-1", limit=5, plan=plan)
+        await gateway.search("cells", "ws-1", limit=5, plan=plan, user_id="user-1")
 
         # depth=2 consults the first two layers only; both are ownership
         # scoped, and the personal layer also filters on layer metadata.
@@ -744,7 +748,9 @@ class TestRetrievalGatewayPlan:
             strategy="vector_only",
             depth=2,
         )
-        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+        results = await gateway.search(
+            "cells", "ws-1", limit=5, plan=plan, user_id="user-1"
+        )
 
         # The same object surface from two layers is kept once, in the
         # higher-priority layer's position.
@@ -1086,7 +1092,7 @@ class TestRetrievalGatewayPlan:
             strategy="vector_only",
             depth=3,
         )
-        await gateway.search("cells", "ws-1", limit=5, plan=plan)
+        await gateway.search("cells", "ws-1", limit=5, plan=plan, user_id="user-1")
 
         mock_embedder.embed_text.assert_awaited_once()
         assert mock_vs.query.await_count == 3
@@ -1121,6 +1127,167 @@ class TestRetrievalGatewayPlan:
         mock_vs.query.assert_awaited_once()
         _, kwargs = mock_vs.query.call_args
         assert kwargs["where"] == _curriculum_where()
+
+
+class TestRetrievalGatewayScoping:
+    async def test_legacy_chunk_without_ko_id_is_skipped(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(
+            return_value={
+                "documents": ["legacy curriculum text"],
+                "metadatas": [{"chunk_index": 0, "layer": ""}],
+                "distances": [0.2],
+                "ids": ["legacy:chunk:0"],
+            }
+        )
+        mock_registry = AsyncMock()
+        mock_registry.get.side_effect = AssertionError("legacy chunks must not be hydrated")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(layers=["curriculum"], primary_source="kml", depth=1)
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        assert results == []
+        mock_vs.query.assert_awaited_once()
+        mock_registry.get.assert_not_awaited()
+
+    async def test_personal_layer_requires_user_scope(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(layers=["personal"], primary_source="kml", depth=1)
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        assert results == []
+        mock_vs.query.assert_not_awaited()
+
+    async def test_personal_layer_scopes_by_owner(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object(
+            "ko-1",
+            workspace_id="ws-1",
+            metadata={"layer": "personal"},
+            owner_id="user-2",
+        )
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(layers=["personal"], primary_source="kml", depth=1)
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan, user_id="user-1")
+
+        # A workspace member must not read another user's personal objects.
+        assert results == []
+
+    async def test_personal_layer_returns_owned_objects(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object(
+            "ko-1",
+            workspace_id="ws-1",
+            metadata={"layer": "personal"},
+            owner_id="user-1",
+        )
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(layers=["personal"], primary_source="kml", depth=1)
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan, user_id="user-1")
+
+        assert [r.ko_id for r in results] == ["ko-1"]
+
+    async def test_workspace_layer_rejects_object_reclassified_after_ingestion(
+        self, monkeypatch
+    ):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        # The chunk still carries the stale "workspace" layer metadata.
+        mock_vs.query = AsyncMock(
+            return_value={
+                "documents": ["private note"],
+                "metadatas": [
+                    {"knowledge_object_id": "ko-1", "chunk_index": 0, "layer": "workspace"}
+                ],
+                "distances": [0.1],
+                "ids": ["ko-1:chunk:0"],
+            }
+        )
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object(
+            "ko-1",
+            workspace_id="ws-1",
+            metadata={"layer": "personal"},
+            owner_id="user-1",
+        )
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(layers=["workspace"], primary_source="kml", depth=1)
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan, user_id="user-1")
+
+        # update_metadata changed the object to personal without reindexing;
+        # the workspace query must honor the current layer, not the chunk tag.
+        assert results == []
 
 
 class TestPGVectorStoreWhereTranslation:
@@ -1532,11 +1699,39 @@ class TestEvidencePackageBuilder:
 
 
 class TestRetrievalAPI:
-    async def test_search_returns_evidence_package(self):
-        from unittest.mock import AsyncMock, MagicMock, patch
+    USER_ID = UUID("00000000-0000-0000-0000-0000000000aa")
 
+    def _user(self):
+        from src.database.models import User, UserRole
+
+        return User(id=self.USER_ID, role=UserRole.teacher, is_active=True)
+
+    def _build_app(self):
         from fastapi import FastAPI
-        from httpx import ASGITransport, AsyncClient
+        from fastapi.responses import JSONResponse
+
+        import src.api.retrieval as retrieval_module
+        from src.core.errors import AppError
+
+        app = FastAPI()
+        app.include_router(retrieval_module.router)
+
+        @app.exception_handler(AppError)
+        async def _app_error_handler(request, exc: AppError):
+            return JSONResponse(status_code=exc.status, content=exc.to_dict())
+
+        return app, retrieval_module
+
+    def _override(self, app, user=None):
+        from src.api.auth import get_current_user
+        from src.database.session import get_session
+
+        if user is not None:
+            app.dependency_overrides[get_current_user] = lambda: user
+        app.dependency_overrides[get_session] = lambda: None
+
+    def _mock_gateway_and_builder(self):
+        from unittest.mock import AsyncMock, MagicMock
 
         mock_gateway = AsyncMock()
         mock_gateway.search.return_value = []
@@ -1547,11 +1742,16 @@ class TestRetrievalAPI:
             "total_results": 0,
             "degraded": False,
         }
+        return mock_gateway, mock_builder
 
-        app = FastAPI()
-        import src.api.retrieval as retrieval_module
+    async def test_search_returns_evidence_package(self):
+        from unittest.mock import patch
 
-        app.include_router(retrieval_module.router)
+        from httpx import ASGITransport, AsyncClient
+
+        app, retrieval_module = self._build_app()
+        self._override(app, self._user())
+        mock_gateway, mock_builder = self._mock_gateway_and_builder()
 
         with (
             patch.object(retrieval_module, "_get_gateway", return_value=mock_gateway),
@@ -1564,44 +1764,45 @@ class TestRetrievalAPI:
                 data = resp.json()
                 assert data["query"] == "biology"
 
-    async def test_search_requires_query(self):
-        from fastapi import FastAPI
+    async def test_search_requires_authentication(self):
         from httpx import ASGITransport, AsyncClient
 
-        app = FastAPI()
-        import src.api.retrieval as retrieval_module
+        app, _ = self._build_app()
+        self._override(app)  # no current-user override: no bearer token
 
-        app.include_router(retrieval_module.router)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get("/api/v1/retrieval/search", params={"q": "biology"})
+            assert resp.status_code == 401
+
+    async def test_search_requires_query(self):
+        from httpx import ASGITransport, AsyncClient
+
+        app, _ = self._build_app()
+        self._override(app, self._user())
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.get("/api/v1/retrieval/search")
             assert resp.status_code == 422
 
-    async def test_search_forwards_plan_when_requested(self):
-        from unittest.mock import AsyncMock, MagicMock, patch
+    async def test_search_forwards_plan_and_user_to_gateway(self):
+        from unittest.mock import patch
 
-        from fastapi import FastAPI
         from httpx import ASGITransport, AsyncClient
 
-        mock_gateway = AsyncMock()
-        mock_gateway.search.return_value = []
-        mock_builder = MagicMock()
-        mock_builder.build.return_value = {
-            "query": "biology",
-            "sources": [],
-            "total_results": 0,
-            "degraded": False,
-        }
-
-        app = FastAPI()
-        import src.api.retrieval as retrieval_module
-
-        app.include_router(retrieval_module.router)
+        app, retrieval_module = self._build_app()
+        self._override(app, self._user())
+        mock_gateway, mock_builder = self._mock_gateway_and_builder()
 
         with (
             patch.object(retrieval_module, "_get_gateway", return_value=mock_gateway),
             patch.object(retrieval_module, "_get_builder", return_value=mock_builder),
+            patch.object(
+                retrieval_module,
+                "resolve_workspace_access",
+                return_value="11111111-1111-1111-1111-111111111111",
+            ),
         ):
             transport = ASGITransport(app=app)
             async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -1619,24 +1820,46 @@ class TestRetrievalAPI:
                 )
                 assert resp.status_code == 200
 
-        plan = mock_gateway.search.await_args.kwargs["plan"]
+        kwargs = mock_gateway.search.await_args.kwargs
+        plan = kwargs["plan"]
         assert plan.layers == ["workspace", "curriculum"]
         assert plan.strategy == "hybrid"
         assert plan.depth == 2
         assert plan.threshold == pytest.approx(0.5)
-        assert (
-            mock_gateway.search.await_args.kwargs["workspace_id"]
-            == "11111111-1111-1111-1111-111111111111"
-        )
+        assert kwargs["workspace_id"] == "11111111-1111-1111-1111-111111111111"
+        assert kwargs["user_id"] == str(self.USER_ID)
 
-    async def test_search_rejects_malformed_workspace_id(self):
-        from fastapi import FastAPI
+    async def test_search_rejects_non_member_workspace(self):
+        from unittest.mock import patch
+
+        from fastapi import HTTPException
         from httpx import ASGITransport, AsyncClient
 
-        app = FastAPI()
-        import src.api.retrieval as retrieval_module
+        app, retrieval_module = self._build_app()
+        self._override(app, self._user())
 
-        app.include_router(retrieval_module.router)
+        with patch.object(
+            retrieval_module,
+            "resolve_workspace_access",
+            side_effect=HTTPException(status_code=403, detail="Not a member of this workspace"),
+        ):
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                resp = await client.get(
+                    "/api/v1/retrieval/search",
+                    params={
+                        "q": "biology",
+                        "workspace_id": "11111111-1111-1111-1111-111111111111",
+                        "layer": "workspace",
+                    },
+                )
+                assert resp.status_code == 403
+
+    async def test_search_rejects_malformed_workspace_id(self):
+        from httpx import ASGITransport, AsyncClient
+
+        app, _ = self._build_app()
+        self._override(app, self._user())
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
