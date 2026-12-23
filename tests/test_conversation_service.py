@@ -303,6 +303,63 @@ def test_stream_error_chunk_maps_embedding_mismatch():
 
 
 @pytest.mark.asyncio
+async def test_process_reraises_diagram_embedding_mismatch():
+    import src.core.conversation.service as conv_service_module
+    from src.rag.embedding_space import EmbeddingDimensionMismatchError
+
+    with (
+        patch.object(conv_service_module, "run_graph", new_callable=AsyncMock) as mock_run_graph,
+        patch.object(
+            conv_service_module.output_guardrails,
+            "check",
+            return_value=MagicMock(blocked=False, redacted_text=None),
+        ),
+        patch(
+            "src.agents.diagram_tutor_integration.generate_tutor_diagram",
+            new_callable=AsyncMock,
+        ) as mock_diagram,
+    ):
+        mock_result = AsyncMock()
+        mock_result.answer = "Test answer"
+        mock_result.model_used = "test-model"
+        mock_result.confidence = 0.9
+        mock_result.sources = []
+        mock_result.status = "approved"
+        mock_result.requires_teacher_review = False
+        mock_result.session_id = ""
+        mock_result.socratic_mode = False
+        mock_result.socratic_stage = ""
+        mock_result.socratic_focus = ""
+        mock_result.socratic_understanding = ""
+        mock_result.socratic_next_question = ""
+        mock_result.hint_level = 0
+        mock_result.reveal_answer = False
+        mock_result.misconception_detected = False
+        mock_result.misconception_correction = ""
+        mock_run_graph.return_value = mock_result
+        mock_diagram.side_effect = EmbeddingDimensionMismatchError("dimension mismatch")
+
+        service = conv_service_module.ConversationService()
+        service._resolve_language = AsyncMock(return_value=conv_service_module.LanguageEnum.EN)
+        service._build_context = AsyncMock(return_value=_context_stub())
+        service._persist_history = AsyncMock(return_value={})
+        mock_session = AsyncMock(spec=AsyncSession)
+
+        req = ConversationRequest(
+            user_id=TEST_UUID,
+            conversation_id="conv-1",
+            session_id="session-1",
+            transcript="Test question",
+            metadata={"topic": "cells", "grade_level": 10, "generate_diagram": True},
+        )
+
+        # A diagram-only mismatch must surface (409), not become "no diagram".
+        with pytest.raises(EmbeddingDimensionMismatchError):
+            await service.process(req, mock_session)
+        mock_diagram.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_process_stream_emits_structured_embedding_mismatch():
     import json
 

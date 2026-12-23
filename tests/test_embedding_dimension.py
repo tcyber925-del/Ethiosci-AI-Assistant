@@ -35,9 +35,10 @@ class _Result:
 
 
 class _Session:
-    def __init__(self, profile_rows=(), query_rows=()):
+    def __init__(self, profile_rows=(), query_rows=(), query_error=None):
         self.profile_rows = list(profile_rows)
         self.query_rows = list(query_rows)
+        self.query_error = query_error
         self.added = []
         self.executed = []
 
@@ -46,6 +47,8 @@ class _Session:
         self.executed.append((sql, params))
         if "GROUP BY" in sql:
             return _Result(self.profile_rows)
+        if self.query_error is not None:
+            raise self.query_error
         return _Result(self.query_rows)
 
     def add(self, obj):
@@ -315,6 +318,18 @@ class TestEmbeddingSpaceCache:
         profile_calls = [sql for sql, _ in session.executed if "GROUP BY" in sql]
         assert len(profile_calls) == 1
 
+    async def test_cache_is_shared_across_collection_names(self, monkeypatch):
+        # The SQL has no collection predicate (one physical table), so the
+        # cache key must not pretend collection names isolate the profile.
+        session = _Session(profile_rows=[(384, "mini", 1)])
+        _install_factory(monkeypatch, session)
+
+        await PGVectorStore(collection_name="a").embedding_dimension()
+        await PGVectorStore(collection_name="b").embedding_dimension()
+
+        profile_calls = [sql for sql, _ in session.executed if "GROUP BY" in sql]
+        assert len(profile_calls) == 1
+
     async def test_write_invalidates_cache(self, monkeypatch):
         session = _Session(profile_rows=[(384, "mini", 1)])
         _install_factory(monkeypatch, session)
@@ -330,8 +345,33 @@ class TestEmbeddingSpaceCache:
         )
         await store.embedding_dimension()
 
+        # One read before, one fresh read inside the write transaction (the
+        # cached profile may predate another process's commit), one after.
         profile_calls = [sql for sql, _ in session.executed if "GROUP BY" in sql]
-        assert len(profile_calls) == 2
+        assert len(profile_calls) == 3
+
+    async def test_write_reads_profile_fresh_under_lock(self, monkeypatch):
+        session = _Session(profile_rows=[(384, "mini", 1)])
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        # Prime the cache with the old single-model profile.
+        await store.embedding_dimension()
+        # Another process committed a second model in the same dimension.
+        session.profile_rows = [(384, "mini", 1), (384, "other-model", 1)]
+
+        with pytest.raises(EmbeddingDimensionMismatchError, match="multiple"):
+            await store.add_documents(
+                texts=["x"],
+                embeddings=[[0.1] * 384],
+                metadatas=[{}],
+                ids=["1"],
+                embedding_model="mini",
+            )
+        assert session.added == []
+        # The advisory lock ran before the fresh profile read.
+        lock_calls = [sql for sql, _ in session.executed if "pg_advisory_xact_lock" in sql]
+        assert len(lock_calls) == 1
 
     async def test_expired_cache_is_reloaded(self, monkeypatch):
         session = _Session(profile_rows=[(384, "mini", 1)])
@@ -339,8 +379,8 @@ class TestEmbeddingSpaceCache:
         store = PGVectorStore()
 
         await store.embedding_dimension()
-        timestamp, spaces = pg_module._space_profile_cache[store.collection_name]
-        pg_module._space_profile_cache[store.collection_name] = (
+        timestamp, spaces = pg_module._space_profile_cache[pg_module._SPACE_CACHE_KEY]
+        pg_module._space_profile_cache[pg_module._SPACE_CACHE_KEY] = (
             timestamp - pg_module._SPACE_CACHE_TTL_SECONDS - 1,
             spaces,
         )
@@ -348,6 +388,33 @@ class TestEmbeddingSpaceCache:
 
         profile_calls = [sql for sql, _ in session.executed if "GROUP BY" in sql]
         assert len(profile_calls) == 2
+
+    async def test_stale_cached_profile_cast_failure_becomes_mismatch(self, monkeypatch):
+        session = _Session(
+            profile_rows=[(384, "mini", 1)],
+            query_error=RuntimeError("expected 384 dimensions, not 768 for vector"),
+        )
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        # Cache the old profile, then simulate another process adding a 768-d
+        # vector: the cached validation passes but the CAST fails.
+        await store.embedding_dimension()
+        with pytest.raises(EmbeddingDimensionMismatchError, match="changed while querying"):
+            await store.query([0.1] * 384)
+        # The stale profile is dropped so the next request re-reads it.
+        assert pg_module._SPACE_CACHE_KEY not in pg_module._space_profile_cache
+
+    async def test_non_dimension_query_error_is_not_relabelled(self, monkeypatch):
+        session = _Session(
+            profile_rows=[(384, "mini", 1)],
+            query_error=RuntimeError("connection reset by peer"),
+        )
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        with pytest.raises(RuntimeError, match="connection reset"):
+            await store.query([0.1] * 384)
 
 
 class TestEmbeddingDimensionLookup:
@@ -405,11 +472,52 @@ class TestEmbedderIdentity:
         router = AsyncMock()
         router.generate_embeddings.return_value = []
         embedder = Embedder(router=router)
-        embedder._last_model = None
 
         await embedder.embed_batch([])
 
-        assert embedder._last_model is None
+        # No vectors were produced, so the configured fallback stays in place.
+        assert embedder.model_name == settings.openrouter_embed_model
+
+    async def test_concurrent_embedding_identity_is_isolated(self, monkeypatch):
+        import asyncio
+        import contextvars
+
+        monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+
+        class _ContextRouter:
+            """Router whose model identity is context-local, like the real one."""
+
+            def __init__(self):
+                self._var = contextvars.ContextVar("stub_models", default=())
+
+            @property
+            def last_embedding_models(self):
+                return list(self._var.get())
+
+            @property
+            def last_embedding_model(self):
+                models = self._var.get()
+                return models[-1] if models else None
+
+            async def generate_embeddings(self, texts):
+                model = f"model-{texts[0]}"
+                await asyncio.sleep(0)
+                self._var.set((model,))
+                return [[0.1] * 4]
+
+        embedder = Embedder(router=_ContextRouter())
+
+        async def _embed_and_read(tag: str) -> str:
+            await embedder.embed_text(tag)
+            # Interleave with the sibling task before reading the identity.
+            await asyncio.sleep(0)
+            return embedder.model_name
+
+        first, second = await asyncio.gather(_embed_and_read("a"), _embed_and_read("b"))
+
+        # Instance state would let one task overwrite the other's model.
+        assert first == "model-a"
+        assert second == "model-b"
 
 
 class _ModelTrackingRouter:
@@ -421,15 +529,21 @@ class _ModelTrackingRouter:
         self.last_embedding_model = None
         self.last_embedding_models: list[str] = []
 
-    async def generate_embeddings(self, texts):
+    def _next_model(self):
         model = self._models[min(self.calls, len(self._models) - 1)]
         self.calls += 1
         self.last_embedding_model = model
+        return model
+
+    async def generate_embeddings(self, texts):
+        model = self._next_model()
         self.last_embedding_models = [model] * len(texts)
         return [[0.1] * 4 for _ in texts]
 
-    async def generate_embedding(self, text):
-        return (await self.generate_embeddings([text]))[0]
+    async def generate_embedding(self, text, ollama_only=False):
+        model = self._next_model()
+        self.last_embedding_models = [model]
+        return [0.1] * 4
 
 
 class TestEmbedderBatchModelTracking:
@@ -454,4 +568,69 @@ class TestEmbedderBatchModelTracking:
 
         with pytest.raises(EmbeddingDimensionMismatchError, match="multiple models"):
             await embedder._embed_with_fallback(["a", "b"])
+
+    async def test_ollama_batch_rejects_mid_batch_model_change(self):
+        embedder = Embedder(
+            router=_ModelTrackingRouter(["model-a", "model-b"]), force_ollama=True
+        )
+
+        with pytest.raises(EmbeddingDimensionMismatchError, match="multiple models"):
+            await embedder.embed_batch(["a", "b"])
+
+    async def test_ollama_path_does_not_try_openrouter(self):
+        from unittest.mock import AsyncMock
+
+        router = AsyncMock()
+        router.generate_embedding.return_value = [0.1] * 4
+        router.last_embedding_models = [settings.ollama_embed_model]
+        embedder = Embedder(router=router, force_ollama=True)
+
+        await embedder.embed_text("hello")
+
+        router.generate_embedding.assert_awaited_once_with("hello", ollama_only=True)
+        router.generate_embeddings.assert_not_called()
+
+
+class TestRetrievalGatewayModelValidation:
+    async def test_gateway_passes_query_model(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+
+        monkeypatch.setattr(settings, "enable_reranker", False)
+        embedder = AsyncMock()
+        embedder.embed_text.return_value = [0.1] * 384
+        embedder.model_name = "model-a"
+        store = AsyncMock()
+        store.query.return_value = {
+            "documents": [],
+            "metadatas": [],
+            "distances": [],
+            "ids": [],
+        }
+        gateway = RetrievalGateway(
+            embedder=embedder, vector_store=store, registry=AsyncMock(), reranker=None
+        )
+
+        await gateway.search("question", workspace_id=None, limit=10)
+
+        store.query.assert_awaited_once_with([0.1] * 384, n_results=30, query_model="model-a")
+
+
+class TestDiagramEmbeddingMismatch:
+    async def test_generate_tutor_diagram_reraises_embedding_mismatch(self):
+        from src.agents.diagram_tutor_integration import generate_tutor_diagram
+
+        class _FailingAgent:
+            async def generate(self, **kwargs):
+                raise EmbeddingDimensionMismatchError("dimension mismatch")
+
+        with pytest.raises(EmbeddingDimensionMismatchError):
+            await generate_tutor_diagram(
+                question="What is a cell?",
+                topic="cells",
+                grade_level=10,
+                db_session=None,
+                diagram_agent=_FailingAgent(),
+            )
 

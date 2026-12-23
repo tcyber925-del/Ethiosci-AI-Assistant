@@ -170,6 +170,10 @@ class ConversationService:
                         grade_level=grade_level,
                         db_session=session,
                     )
+                except EmbeddingDimensionMismatchError:
+                    # Configuration error: do not downgrade it to "no diagram";
+                    # the app-level handler turns it into the structured 409.
+                    raise
                 except Exception:
                     logger.warning("tutor_diagram_generate_failed")
 

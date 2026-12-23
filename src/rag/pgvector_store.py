@@ -36,10 +36,20 @@ _EMBEDDING_SPACE_SQL = sa_text(
 )
 
 # The aggregate scans every row, so it must not run on each retrieval. Cache it
-# per collection: local writes invalidate immediately, and the TTL bounds how
-# long another process's writes can stay invisible.
+# for the whole table: pgvector keeps a single physical `knowledge_embeddings`
+# table, so the profile is global even when callers pass different
+# collection names (the SQL has no collection predicate). Local writes
+# invalidate immediately, and the TTL bounds how long another process's writes
+# can stay invisible. A query that still hits a stale dimension after the TTL
+# is converted into an EmbeddingDimensionMismatchError instead of a raw cast
+# 500 (see `query`).
+_SPACE_CACHE_KEY = "knowledge_embeddings"
 _SPACE_CACHE_TTL_SECONDS = 60.0
 _space_profile_cache: dict[str, tuple[float, list[EmbeddingSpace]]] = {}
+
+# Serializes writers across processes so two concurrent add_documents calls
+# cannot both validate against the pre-write profile and create a mixed index.
+_EMBEDDING_INDEX_LOCK_KEY = 0x454D4245  # "EMBE"
 
 
 def _clear_space_profile_cache() -> None:
@@ -109,11 +119,16 @@ class PGVectorStore:
         if chunk_models:
             resolved_model = chunk_models[0]
         async with factory() as session:
+            # Serialize writers: the profile read below must not race another
+            # process's commit between validation and insert.
+            await self._acquire_write_lock(session)
             # Also refuse to mix with what is already stored: a provider switch
             # plus a partial re-index must fail here, not on the next read.
+            # Read fresh (not the cache) so another process's just-committed
+            # vectors are visible under the lock.
             validate_index_batch(
                 incoming_dimension,
-                await self._load_embedding_spaces(session),
+                await self._load_embedding_spaces(session, use_cache=False),
                 batch_model=resolved_model,
             )
             for i in range(n):
@@ -147,13 +162,31 @@ class PGVectorStore:
                 )
                 session.add(embedding)
             await session.commit()
-        _space_profile_cache.pop(self.collection_name, None)
+        _space_profile_cache.pop(_SPACE_CACHE_KEY, None)
         logger.info("vectors_added_pgvector", count=n, embedding_model=resolved_model)
 
-    async def _load_embedding_spaces(self, session) -> list[EmbeddingSpace]:
-        cache_key = self.collection_name
-        cached = _space_profile_cache.get(cache_key)
-        if cached and (time.monotonic() - cached[0]) < _SPACE_CACHE_TTL_SECONDS:
+    async def _acquire_write_lock(self, session) -> None:
+        """Take a transaction-scoped advisory lock, on PostgreSQL only.
+
+        The lock is released automatically at commit/rollback. Non-Postgres
+        backends (tests use SQLite) have no advisory locks and are skipped.
+        """
+        bind = session.get_bind() if hasattr(session, "get_bind") else None
+        dialect = getattr(getattr(bind, "dialect", None), "name", None)
+        if dialect is not None and dialect != "postgresql":
+            return
+        await session.execute(
+            sa_text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": _EMBEDDING_INDEX_LOCK_KEY},
+        )
+
+    async def _load_embedding_spaces(self, session, use_cache: bool = True) -> list[EmbeddingSpace]:
+        cached = _space_profile_cache.get(_SPACE_CACHE_KEY)
+        if (
+            use_cache
+            and cached
+            and (time.monotonic() - cached[0]) < _SPACE_CACHE_TTL_SECONDS
+        ):
             return list(cached[1])
         result = await session.execute(_EMBEDDING_SPACE_SQL)
         spaces: list[EmbeddingSpace] = []
@@ -167,7 +200,7 @@ class PGVectorStore:
                     count=int(row[2] or 0),
                 )
             )
-        _space_profile_cache[cache_key] = (time.monotonic(), spaces)
+        _space_profile_cache[_SPACE_CACHE_KEY] = (time.monotonic(), spaces)
         return spaces
 
     async def embedding_dimension(self) -> int:
@@ -236,8 +269,25 @@ class PGVectorStore:
                 LIMIT :limit
                 """
             )
-            result = await session.execute(sql, params)
-            rows = result.fetchall()
+            try:
+                result = await session.execute(sql, params)
+                rows = result.fetchall()
+            except Exception as exc:
+                # The profile is cached for up to 60s; another process may have
+                # added vectors in a new dimension in that window, so the CAST
+                # above can hit a PostgreSQL dimension error. Re-label it as the
+                # intended mismatch (409) instead of a raw 500, and drop the stale
+                # profile so the next request re-reads it.
+                message = str(getattr(exc, "orig", exc)).lower()
+                if "vector" in message or "dimension" in message:
+                    _space_profile_cache.pop(_SPACE_CACHE_KEY, None)
+                    raise EmbeddingDimensionMismatchError(
+                        "The knowledge index changed while querying: another process "
+                        "added vectors with a different embedding dimension after the "
+                        "cached profile was read. Retry the request, or re-embed the "
+                        "corpus with one model (scripts/reingest_all.py)."
+                    ) from exc
+                raise
 
         metadatas = []
         for r in rows:
@@ -273,7 +323,7 @@ class PGVectorStore:
         async with factory() as session:
             await session.execute(sa_text("DELETE FROM knowledge_embeddings"))
             await session.commit()
-        _space_profile_cache.pop(self.collection_name, None)
+        _space_profile_cache.pop(_SPACE_CACHE_KEY, None)
         logger.info("pgvector_collection_cleared")
 
     async def delete_by_grade(self, grade_level: int) -> int:
@@ -284,7 +334,7 @@ class PGVectorStore:
                 {"grade": str(grade_level)},
             )
             await session.commit()
-        _space_profile_cache.pop(self.collection_name, None)
+        _space_profile_cache.pop(_SPACE_CACHE_KEY, None)
         logger.info("pgvector_grade_cleared", grade_level=grade_level, deleted=result.rowcount)
         return result.rowcount
 

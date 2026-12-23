@@ -45,6 +45,7 @@ class RetrievalGateway:
         raw = await self._vector_store.query(
             query_embedding,
             n_results=limit * 3,
+            query_model=self._embedder.model_name,
         )
         if not raw["documents"]:
             return []

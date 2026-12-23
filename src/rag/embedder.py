@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import gc
 
 import structlog
@@ -63,11 +64,15 @@ class Embedder:
         self.router = router or ModelRouter()
         self._force_ollama = force_ollama
         self._local_dim = settings.embedding_dimension
-        # Identity of the last embedding actually produced. The backend can
-        # change at runtime (OpenRouter key present/absent, fastembed fallback),
-        # so the configured default is only a fallback.
-        self._last_model: str | None = None
-        self._last_dimension: int | None = None
+        # Identity of the last embedding produced in this context. The backend
+        # can change at runtime (OpenRouter key present/absent, fastembed
+        # fallback), so the configured default is only a fallback. This is
+        # context-local, not instance state: one Embedder is shared process-wide
+        # and asyncio tasks (concurrent searches, API requests) each get an
+        # isolated copy, so a concurrent call cannot overwrite another's model.
+        self._identity_var: contextvars.ContextVar[tuple[str | None, int | None]] = (
+            contextvars.ContextVar(f"embedding_identity_{id(self)}", default=(None, None))
+        )
 
     def _models_from_router(self, expected: int) -> list[str]:
         """Models the router used for its latest call, one per vector if known."""
@@ -84,7 +89,7 @@ class Embedder:
     @staticmethod
     def _single_model(models: list[str]) -> str | None:
         """Return the shared model of a call, raising if a fallback split it."""
-        unique = sorted(set(models))
+        unique = sorted({m for m in models if m})
         if len(unique) > 1:
             raise EmbeddingDimensionMismatchError(
                 "Embedding batch mixes vectors from multiple models "
@@ -104,18 +109,21 @@ class Embedder:
             return
         # A single batch must not mix dimensions, whatever the provider did.
         validate_embedding_batch(embeddings)
-        self._last_dimension = len(embeddings[0])
+        dimension = len(embeddings[0])
         # The router may have fallen back (OpenRouter -> Ollama); record the
         # model that actually ran and reject a batch that mixed several.
-        self._last_model = self._single_model(models or []) or model
+        resolved = self._single_model(models or []) or model
+        self._identity_var.set((resolved, dimension))
 
     @property
     def dimension(self) -> int:
-        return self._last_dimension or self._local_dim
+        _, dimension = self._identity_var.get()
+        return dimension or self._local_dim
 
     @property
     def model_name(self) -> str:
-        return self._last_model or configured_embedding_model(self._force_ollama)
+        model, _ = self._identity_var.get()
+        return model or configured_embedding_model(self._force_ollama)
 
     def _get_local_model(self):
         return _get_or_create_local_model()
@@ -125,7 +133,7 @@ class Embedder:
 
     async def embed_text(self, text: str, use_ollama: bool = False) -> list[float]:
         if use_ollama or self._force_ollama:
-            embedding = await self.router.generate_embedding(text)
+            embedding = await self.router.generate_embedding(text, ollama_only=True)
             self._record(
                 [embedding], settings.ollama_embed_model, models=self._models_from_router(1)
             )
@@ -160,7 +168,7 @@ class Embedder:
     async def _embed_with_fallback(self, texts: list[str]) -> list[list[float]]:
         """Re-embed a batch one text at a time when the provider dropped items."""
         embeddings: list[list[float]] = []
-        first_model: str | None = None
+        models: list[str] = []
         for text in texts:
             emb = await self.router.generate_embeddings([text])
             if not emb:
@@ -168,15 +176,10 @@ class Embedder:
             embeddings.append(emb[0])
             model = self._single_model(self._models_from_router(1))
             if model:
-                if first_model is None:
-                    first_model = model
-                elif model != first_model:
-                    raise EmbeddingDimensionMismatchError(
-                        "Embedding batch mixes vectors from multiple models "
-                        f"['{first_model}', '{model}']; a provider fallback happened "
-                        "mid-batch. Re-embed the batch with one model before storing "
-                        "or querying."
-                    )
+                models.append(model)
+        # Reject a batch that a provider fallback split across models, even
+        # when the two models share a dimension.
+        self._single_model(models)
         return embeddings
 
     async def embed_batch(
@@ -184,8 +187,13 @@ class Embedder:
     ) -> list[list[float]]:
         if use_ollama or self._force_ollama:
             per_text: list[list[float]] = []
+            models: list[str] = []
             for text in texts:
                 per_text.append(await self.embed_text(text, use_ollama=True))
+                models.append(self.model_name)
+            # Aggregate the whole batch: a provider flip mid-loop must not be
+            # stored under the last model's name.
+            self._record(per_text, settings.ollama_embed_model, models=models)
             return per_text
 
         if self._use_openrouter():
@@ -224,7 +232,9 @@ class Embedder:
             return out
 
         fallback: list[list[float]] = []
+        models = []
         for text in texts:
-            emb = await self.embed_text(text, use_ollama=True)
-            fallback.append(emb)
+            fallback.append(await self.embed_text(text, use_ollama=True))
+            models.append(self.model_name)
+        self._record(fallback, settings.ollama_embed_model, models=models)
         return fallback
