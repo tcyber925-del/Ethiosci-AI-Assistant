@@ -143,9 +143,9 @@ async def main():
     print("Rebuilding BM25 index...")
     from src.retrieval.adapter import VectorStoreAdapter
     adapter = VectorStoreAdapter(vector_store=store)
-    adapter.build_bm25_index()
+    await adapter.build_bm25_index()
 
-    count = store.count()
+    count = await store.count()
     print(f"\nDone! {len(chunks)} chunks stored, total pgvector: {count}")
 
 if __name__ == "__main__":

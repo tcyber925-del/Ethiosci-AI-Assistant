@@ -130,9 +130,9 @@ async def main():
     print("\nRebuilding BM25 index...")
     from src.retrieval.adapter import VectorStoreAdapter
     adapter = VectorStoreAdapter(vector_store=store)
-    adapter.build_bm25_index()
+    await adapter.build_bm25_index()
 
-    total = store.count()
+    total = await store.count()
     print(f"\nDone! Total chunks: {total}")
 
 if __name__ == "__main__":
