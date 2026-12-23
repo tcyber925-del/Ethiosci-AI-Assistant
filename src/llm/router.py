@@ -60,6 +60,10 @@ class ModelRouter:
     def __init__(self, preferred_model: str | None = None):
         self._manager = ProviderManager()
         self._registry = ModelRegistry()
+        # Model that actually produced the latest embedding call. The
+        # OpenRouter path can silently fall back to Ollama, and callers must
+        # label stored vectors with what really ran, not what was configured.
+        self.last_embedding_model: str | None = None
         if preferred_model:
             self._manager.set_active_model(preferred_model)
 
@@ -223,12 +227,16 @@ class ModelRouter:
 
         provider = OpenRouterProvider()
         try:
-            return await provider.generate_embedding(text)
+            embedding = await provider.generate_embedding(text)
+            self.last_embedding_model = settings.openrouter_embed_model
+            return embedding
         except Exception:
             logger.warning("openrouter_embed_failed, falling back to Ollama", exc_info=True)
             client = OllamaClient()
             try:
-                return await client.generate_embedding(text)
+                embedding = await client.generate_embedding(text)
+                self.last_embedding_model = settings.ollama_embed_model
+                return embedding
             finally:
                 await client.close()
 
@@ -237,7 +245,9 @@ class ModelRouter:
 
         provider = OpenRouterProvider()
         try:
-            return await provider.generate_embeddings(list(texts))
+            embeddings = await provider.generate_embeddings(list(texts))
+            self.last_embedding_model = settings.openrouter_embed_model
+            return embeddings
         except Exception:
             logger.warning("openrouter_embed_batch_failed, falling back to Ollama", exc_info=True)
             results = []

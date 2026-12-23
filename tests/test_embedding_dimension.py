@@ -17,6 +17,7 @@ from src.rag.embedding_space import (
     EmbeddingDimensionMismatchError,
     EmbeddingSpace,
     validate_embedding_batch,
+    validate_index_batch,
     validate_query_space,
 )
 from src.rag.pgvector_store import PGVectorStore
@@ -66,7 +67,7 @@ class _SessionCtx:
 
 
 def _install_factory(monkeypatch, session):
-    monkeypatch.setattr(pg_module, "async_session_factory", lambda: (lambda: _SessionCtx(session)))
+    monkeypatch.setattr(pg_module, "async_session_factory", lambda: lambda: _SessionCtx(session))
 
 
 class TestEmbeddingSpaceValidation:
@@ -106,6 +107,19 @@ class TestEmbeddingSpaceValidation:
     def test_batch_rejects_empty_vector(self):
         with pytest.raises(EmbeddingDimensionMismatchError, match="empty"):
             validate_embedding_batch([[]])
+
+    def test_index_batch_accepts_matching_store(self):
+        validate_index_batch(384, [EmbeddingSpace(384, "mini", 5)])
+
+    def test_index_batch_rejects_other_dimension(self):
+        with pytest.raises(EmbeddingDimensionMismatchError, match="Refusing to add"):
+            validate_index_batch(768, [EmbeddingSpace(384, "mini", 5)])
+
+    def test_index_batch_rejects_mixed_store(self):
+        with pytest.raises(EmbeddingDimensionMismatchError, match="mixed"):
+            validate_index_batch(
+                384, [EmbeddingSpace(384, "mini", 1), EmbeddingSpace(2048, "nemotron", 1)]
+            )
 
 
 class TestAddDocumentsMetadata:
@@ -158,6 +172,20 @@ class TestAddDocumentsMetadata:
             )
         assert session.added == []
 
+    async def test_rejects_batch_dimension_differing_from_store(self, monkeypatch):
+        session = _Session(profile_rows=[(384, "mini", 5)])
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        with pytest.raises(EmbeddingDimensionMismatchError, match="Refusing to add"):
+            await store.add_documents(
+                texts=["hello"],
+                embeddings=[[0.1] * 768],
+                metadatas=[{}],
+                ids=["chunk-1"],
+            )
+        assert session.added == []
+
 
 class TestQueryDimensionValidation:
     async def test_query_mismatch_raises_before_similarity_search(self, monkeypatch):
@@ -199,6 +227,14 @@ class TestQueryDimensionValidation:
         with pytest.raises(EmbeddingDimensionMismatchError, match="mixed"):
             await store.query([0.1] * 384)
 
+    async def test_query_rejects_same_dimension_different_model(self, monkeypatch):
+        session = _Session(profile_rows=[(384, "mini", 1)])
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        with pytest.raises(EmbeddingDimensionMismatchError, match="model mismatch"):
+            await store.query([0.1] * 384, query_model="other-model")
+
 
 class TestEmbeddingDimensionLookup:
     async def test_returns_stored_dimension(self, monkeypatch):
@@ -233,3 +269,30 @@ class TestEmbedderIdentity:
         assert embedding == [0.1] * 8
         assert embedder.model_name == settings.openrouter_embed_model
         assert embedder.dimension == 8
+
+    async def test_records_model_actually_used_after_router_fallback(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+        router = AsyncMock()
+        router.last_embedding_model = settings.ollama_embed_model
+        router.generate_embeddings.return_value = [[0.1] * 8]
+        embedder = Embedder(router=router)
+
+        await embedder.embed_text("hello")
+
+        # The configured label says OpenRouter; the router fell back to Ollama.
+        assert embedder.model_name == settings.ollama_embed_model
+
+    async def test_empty_batch_does_not_claim_a_backend(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+        router = AsyncMock()
+        router.generate_embeddings.return_value = []
+        embedder = Embedder(router=router)
+        embedder._last_model = None
+
+        await embedder.embed_batch([])
+
+        assert embedder._last_model is None

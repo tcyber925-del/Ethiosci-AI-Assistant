@@ -64,9 +64,17 @@ class Embedder:
         self._last_model: str | None = None
         self._last_dimension: int | None = None
 
-    def _record(self, embeddings: list[list[float]], model: str) -> None:
-        if embeddings:
-            self._last_dimension = len(embeddings[0])
+    def _record(self, embeddings: list[list[float]], model: str, from_router: bool = False) -> None:
+        # An empty batch produced no vectors: do not claim a backend for it.
+        if not embeddings:
+            return
+        self._last_dimension = len(embeddings[0])
+        if from_router:
+            # The router may have fallen back (OpenRouter -> Ollama); record
+            # the model that actually ran.
+            actual = getattr(self.router, "last_embedding_model", None)
+            if isinstance(actual, str) and actual:
+                model = actual
         self._last_model = model
 
     @property
@@ -86,12 +94,12 @@ class Embedder:
     async def embed_text(self, text: str, use_ollama: bool = False) -> list[float]:
         if use_ollama or self._force_ollama:
             embedding = await self.router.generate_embedding(text)
-            self._record([embedding], settings.ollama_embed_model)
+            self._record([embedding], settings.ollama_embed_model, from_router=True)
             return embedding
 
         if self._use_openrouter():
             embeddings = await self.router.generate_embeddings([text])
-            self._record(embeddings, settings.openrouter_embed_model)
+            self._record(embeddings, settings.openrouter_embed_model, from_router=True)
             return embeddings[0]
 
         model = self._get_local_model()
@@ -104,7 +112,7 @@ class Embedder:
             return embedding
 
         embedding = await self.router.generate_embedding(text)
-        self._record([embedding], configured_embedding_model())
+        self._record([embedding], configured_embedding_model(), from_router=True)
         return embedding
 
     async def _embed_with_fallback(self, texts: list[str]) -> list[list[float]]:
@@ -140,7 +148,7 @@ class Embedder:
                     embeddings = await self._embed_with_fallback(list(chunk))
                 batched.extend(embeddings)
                 gc.collect()
-            self._record(batched, settings.openrouter_embed_model)
+            self._record(batched, settings.openrouter_embed_model, from_router=True)
             return batched
 
         model = self._get_local_model()

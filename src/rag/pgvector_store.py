@@ -12,6 +12,7 @@ from src.rag.embedding_space import (
     EmbeddingSpace,
     configured_embedding_model,
     validate_embedding_batch,
+    validate_index_batch,
     validate_query_space,
 )
 
@@ -82,9 +83,12 @@ class PGVectorStore:
             )
             n = min(len(texts), len(embeddings), len(metadatas), len(ids))
         # Reject a batch that mixes dimensions before it reaches the index.
-        validate_embedding_batch(embeddings[:n])
+        incoming_dimension = validate_embedding_batch(embeddings[:n])
         resolved_model = embedding_model or configured_embedding_model()
         async with factory() as session:
+            # Also refuse to mix with what is already stored: a provider switch
+            # plus a partial re-index must fail here, not on the next read.
+            validate_index_batch(incoming_dimension, await self._load_embedding_spaces(session))
             for i in range(n):
                 text = texts[i]
                 emb = embeddings[i]
@@ -154,6 +158,7 @@ class PGVectorStore:
         query_embedding: list[float],
         n_results: int = 5,
         where: Optional[dict] = None,
+        query_model: str | None = None,
     ) -> dict:
         factory = async_session_factory()
         query_dimension = len(query_embedding)
@@ -183,7 +188,7 @@ class PGVectorStore:
 
         async with factory() as session:
             spaces = await self._load_embedding_spaces(session)
-            validate_query_space(query_dimension, spaces)
+            validate_query_space(query_dimension, spaces, query_model=query_model)
             # The stored dimension is authoritative; the global
             # EMBEDDING_DIMENSION setting may be stale after a provider switch.
             dimension = query_dimension

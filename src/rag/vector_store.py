@@ -45,8 +45,11 @@ class VectorStore:
         query_embedding: list[float],
         n_results: int = 5,
         where: Optional[dict] = None,
+        query_model: str | None = None,
     ) -> dict:
-        return await self._pgvector.query(query_embedding, n_results, where)
+        return await self._pgvector.query(
+            query_embedding, n_results, where, query_model=query_model
+        )
 
     async def embedding_dimension(self) -> int:
         return await self._pgvector.embedding_dimension()

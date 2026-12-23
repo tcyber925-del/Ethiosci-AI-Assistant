@@ -63,6 +63,7 @@ from src.database.session import async_session_factory, close_db, init_db
 from src.guardrails.input.middleware import add_rate_limit_middleware
 from src.llm.router import ModelRouter
 from src.observability.langsmith import post_feedback, setup_langsmith
+from src.rag.embedding_space import EmbeddingDimensionMismatchError
 from src.schemas.common import HealthResponse
 
 structlog.configure(
@@ -394,6 +395,17 @@ app.add_middleware(
 async def app_error_handler(request: Request, exc: AppError):
     logger.warning("app_error", code=exc.code, status=exc.status, path=str(request.url))
     return JSONResponse(status_code=exc.status, content=exc.to_dict())
+
+
+@app.exception_handler(EmbeddingDimensionMismatchError)
+async def embedding_mismatch_handler(request: Request, exc: EmbeddingDimensionMismatchError):
+    # A provider/model switch without re-ingestion is a configuration problem,
+    # not an internal error: return the actionable message the user can act on.
+    logger.warning("embedding_space_mismatch", error=str(exc), path=str(request.url))
+    return JSONResponse(
+        status_code=409,
+        content={"error": {"code": "embedding_space_mismatch", "detail": str(exc)}},
+    )
 
 
 @app.exception_handler(Exception)

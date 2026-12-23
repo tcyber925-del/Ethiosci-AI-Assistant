@@ -86,6 +86,14 @@ def validate_query_space(
 
     stored_dimension = dimensions[0]
     if query_dimension == stored_dimension:
+        stored_models = sorted({space.model for space in spaces if space.model})
+        if query_model and stored_models and query_model not in stored_models:
+            raise EmbeddingDimensionMismatchError(
+                f"Embedding model mismatch: the query was embedded with '{query_model}', "
+                f"but the knowledge index was built with {', '.join(stored_models)}. Use "
+                "the model that produced the index, or re-embed the corpus with the "
+                "current model (scripts/reingest_all.py) before querying."
+            )
         return
 
     query_label = f"{query_dimension}-dimensional"
@@ -97,6 +105,32 @@ def validate_query_space(
         "model that produced the index, or re-embed the corpus with the current "
         "model (scripts/reingest_all.py) before querying."
     )
+
+
+def validate_index_batch(batch_dimension: int | None, spaces: list[EmbeddingSpace]) -> None:
+    """Refuse to write vectors that do not fit the stored index.
+
+    ``add_documents`` used to validate only within the incoming batch, so a
+    provider switch followed by a partial re-index could poison the whole index
+    with a second dimension, breaking retrieval for every grade.
+    """
+    if batch_dimension is None or not spaces:
+        return
+    dimensions = sorted({space.dimension for space in spaces})
+    if len(dimensions) > 1:
+        raise EmbeddingDimensionMismatchError(
+            "Embedding index is inconsistent: it contains vectors with mixed "
+            f"dimensions {dimensions} ({describe_spaces(spaces)}). Re-ingest the "
+            "corpus with a single embedding model before adding more vectors "
+            "(scripts/reingest_all.py)."
+        )
+    stored_dimension = dimensions[0]
+    if batch_dimension != stored_dimension:
+        raise EmbeddingDimensionMismatchError(
+            f"Refusing to add {batch_dimension}-dimensional vectors to an index that "
+            f"holds {describe_spaces(spaces)}. Re-embed the corpus with one model, or "
+            "clear the collection first (scripts/reingest_all.py)."
+        )
 
 
 def validate_embedding_batch(embeddings: list[list[float]]) -> int | None:

@@ -17,6 +17,7 @@ from src.core.learning_intelligence.recommendation.services.service import (
     RecommendationService,
 )
 from src.graph.state import AgentState
+from src.rag.embedding_space import EmbeddingDimensionMismatchError
 from src.retrieval.adapter import RetrievalFilter, RetrievalResult, VectorStoreAdapter
 
 logger = structlog.get_logger(__name__)
@@ -60,6 +61,9 @@ class SearchFanoutNode:
                     }
                 )
             return chunks
+        except EmbeddingDimensionMismatchError:
+            # Actionable configuration error: never hide it as an empty result.
+            raise
         except Exception as e:
             logger.warning("curriculum_search_failed: %s", str(e))
             return []
