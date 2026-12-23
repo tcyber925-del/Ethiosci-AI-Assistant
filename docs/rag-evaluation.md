@@ -61,8 +61,8 @@ Recorded in `evaluation/regression/retrieval_baseline.json`:
 | hit rate@5 | 1.000 |
 
 Every expected source id is retrieved in the top 5. Three cases (enzymes,
-meiosis, ecosystem) have their second relevant chunk below rank 1, which is why
-MRR is below 1.
+meiosis, ecosystem) have their best expected chunk at rank 2, contributing a
+reciprocal rank of 0.5 each, which is why MRR is below 1.
 
 ### When to update the baseline
 
@@ -75,6 +75,10 @@ python -m evaluation.rag --save-baseline
 
 Review the diff of `evaluation/regression/retrieval_baseline.json` in the pull
 request. A drop without an explained cause is a regression, not a new baseline.
+
+`evaluation/run_all.py --all --save-baseline` deliberately does **not** update
+the RAG baseline (it would hide a regression in the same run that checks it);
+use `--rag --save-baseline` explicitly.
 
 ### Scope and limits
 

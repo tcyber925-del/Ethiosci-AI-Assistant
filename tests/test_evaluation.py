@@ -42,10 +42,14 @@ def test_eval_path_reports_heuristic_when_ragas_missing(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_heuristic_evaluation():
-    from src.evaluation.ragas_test import evaluate_with_ragas
+async def test_heuristic_evaluation(monkeypatch):
+    from src.evaluation import ragas_test
 
-    results = await evaluate_with_ragas(
+    # Force the heuristic path: if ragas/datasets happen to be installed in a
+    # developer environment this test must not make a real (network) Ragas run.
+    monkeypatch.setattr(ragas_test, "_module_available", lambda name: False)
+
+    results = await ragas_test.evaluate_with_ragas(
         questions=["What is a cell?"],
         answers=["A cell is the basic unit of life."],
         contexts=[["The cell is the basic unit of life in all living organisms."]],

@@ -443,7 +443,17 @@ def run_rag_gate(args: argparse.Namespace) -> int:
     """Run the offline RAG retrieval regression gate."""
     from evaluation.rag.gate import run_retrieval_gate, write_retrieval_report
 
-    report = run_retrieval_gate(save_baseline=args.save_baseline)
+    # `--all --save-baseline` must not silently rewrite the retrieval baseline:
+    # the RAG gate is a regression check, so re-baselining is opt-in per gate.
+    save_baseline = bool(
+        args.save_baseline and getattr(args, "rag", False) and not getattr(args, "all", False)
+    )
+    if args.save_baseline and not save_baseline:
+        logger.warning(
+            "RAG baseline not updated: run `--rag --save-baseline` explicitly "
+            "(a drop without an explained cause is a regression, not a new baseline)"
+        )
+    report = run_retrieval_gate(save_baseline=save_baseline)
     report_path = write_retrieval_report(report, args.report_dir)
 
     logger.info(
