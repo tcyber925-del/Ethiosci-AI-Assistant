@@ -7,6 +7,12 @@ from src.core.retrieval.models import RoutingPlan
 if TYPE_CHECKING:
     from src.core.retrieval.gateway import RetrievalGateway
 
+# Best workspace-layer score at which the workspace is considered sufficient
+# and the curriculum fallback can be skipped. Consumers of the router's results
+# use the same value to decide whether a workspace match may shortcut the
+# curriculum pipeline.
+WORKSPACE_SUFFICIENCY_THRESHOLD = 0.75
+
 
 def create_knowledge_router() -> "KnowledgeRouter":
     """Build a workspace-capable router (KML gateway) for AI components."""
@@ -61,7 +67,7 @@ class KnowledgeRouter:
                 primary_source="kml",
                 strategy="hybrid",
                 depth=len(layers),
-                threshold=0.75,
+                threshold=WORKSPACE_SUFFICIENCY_THRESHOLD,
             )
         return RoutingPlan(
             layers=["curriculum"],

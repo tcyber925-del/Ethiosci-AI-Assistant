@@ -164,31 +164,56 @@ class RetrievalGateway:
         workspace layer pushes ownership into the query through the
         ``workspace_id`` pseudo-key understood by ``PGVectorStore`` (an
         ``EXISTS`` against ``knowledge_objects``). That keeps other tenants'
-        chunks from filling the top-k window before hydration. The curriculum
+        chunks from filling the top-k window before hydration. The workspace
+        layer also restricts ``layer`` metadata to ``workspace`` plus legacy
+        empty-layer chunks, so personal/memory/organization objects owned by
+        the same workspace cannot leak into workspace evidence. The curriculum
         layer is the broad fallback store: it matches chunks tagged as
         curriculum plus legacy chunks that predate the ``layer`` metadata
-        field (empty/missing). Remaining layers match the ``layer`` metadata
-        field persisted by the ingestion pipeline (see
+        field (empty/missing), and legacy matches are restricted to globally
+        owned objects in SQL so workspace chunks cannot crowd the candidate
+        window before the post-hydration scope check. Platform/external layers
+        are global and match only on ``layer``. Remaining layers match the
+        ``layer`` metadata field persisted by the ingestion pipeline (see
         ``PGVectorStore.add_documents``) and are also restricted to the
         caller's workspace.
 
         Non-curriculum layers depend on ``layer`` being present in Knowledge
         Object metadata. ``KnowledgeRegistry.register`` seeds it
         (``workspace`` for workspace-owned objects, ``curriculum`` for global
-        ones); data registered before that seed needs a backfill. Legacy
-        workspace chunks with an empty ``layer`` can still crowd the
-        curriculum candidate window until they are backfilled, but they are
-        dropped by the post-hydration global scope check.
+        ones); data registered before that seed needs a backfill.
         """
         if layer == _WORKSPACE_LAYER:
-            return {"workspace_id": {"$eq": workspace_id}} if workspace_id else None
+            if not workspace_id:
+                return None
+            return {
+                "$and": [
+                    {
+                        "$or": [
+                            {"layer": {"$eq": _WORKSPACE_LAYER}},
+                            {"layer": {"$eq": ""}},
+                        ]
+                    },
+                    {"workspace_id": {"$eq": workspace_id}},
+                ]
+            }
         if layer == _DEFAULT_LAYER:
             return {
                 "$or": [
                     {"layer": {"$eq": _DEFAULT_LAYER}},
-                    {"layer": {"$eq": ""}},
+                    {
+                        "$and": [
+                            {"layer": {"$eq": ""}},
+                            {"workspace_id": {"$eq": ""}},
+                        ]
+                    },
                 ]
             }
+        if layer in _GLOBAL_LAYERS:
+            # platform/external are global layers: pushing workspace ownership
+            # into the query would contradict the global post-hydration scope,
+            # which discards every workspace-owned object.
+            return {"layer": {"$eq": layer}}
         layer_filter = {"layer": {"$eq": layer}}
         if workspace_id:
             return {"$and": [layer_filter, {"workspace_id": {"$eq": workspace_id}}]}

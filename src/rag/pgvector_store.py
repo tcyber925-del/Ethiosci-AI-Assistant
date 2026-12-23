@@ -43,6 +43,14 @@ def _translate_where(where: dict, params: dict) -> str:
             # The KML gateway uses this pseudo-key to keep the vector query
             # inside one workspace instead of scoping after hydration.
             if str(value):
+                try:
+                    uuid.UUID(str(value))
+                except ValueError:
+                    # A malformed id cannot own any object. Match nothing
+                    # instead of letting PostgreSQL raise on the uuid cast.
+                    logger.warning("invalid_workspace_id_filter")
+                    clauses.append("FALSE")
+                    continue
                 clauses.append(
                     "EXISTS (SELECT 1 FROM knowledge_objects AS ko_scope "
                     "WHERE ko_scope.id = knowledge_embeddings.knowledge_object_id "

@@ -541,6 +541,34 @@ def _knowledge_object(
     )
 
 
+def _workspace_where(workspace_id: str = "ws-1") -> dict:
+    return {
+        "$and": [
+            {
+                "$or": [
+                    {"layer": {"$eq": "workspace"}},
+                    {"layer": {"$eq": ""}},
+                ]
+            },
+            {"workspace_id": {"$eq": workspace_id}},
+        ]
+    }
+
+
+def _curriculum_where() -> dict:
+    return {
+        "$or": [
+            {"layer": {"$eq": "curriculum"}},
+            {
+                "$and": [
+                    {"layer": {"$eq": ""}},
+                    {"workspace_id": {"$eq": ""}},
+                ]
+            },
+        ]
+    }
+
+
 class TestRetrievalGatewayPlan:
     async def test_search_without_plan_keeps_single_unfiltered_query(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
@@ -608,18 +636,11 @@ class TestRetrievalGatewayPlan:
         results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
 
         # Workspace ownership is pushed into the vector query (EXISTS against
-        # the Knowledge Object table) so other tenants cannot fill the window.
-        # The curriculum fallback uses a distinct layer filter (curriculum or
-        # legacy empty) and keeps global curriculum content (workspace_id "").
-        assert calls == [
-            {"workspace_id": {"$eq": "ws-1"}},
-            {
-                "$or": [
-                    {"layer": {"$eq": "curriculum"}},
-                    {"layer": {"$eq": ""}},
-                ]
-            },
-        ]
+        # the Knowledge Object table) so other tenants cannot fill the window,
+        # and the workspace layer excludes personal/memory objects. The
+        # curriculum fallback uses a distinct layer filter (curriculum or
+        # globally owned legacy chunks) and keeps global curriculum content.
+        assert calls == [_workspace_where(), _curriculum_where()]
         assert [r.ko_id for r in results] == ["ko-ws", "ko-cur"]
 
     async def test_plan_stops_when_threshold_met(self, monkeypatch):
@@ -689,7 +710,7 @@ class TestRetrievalGatewayPlan:
         # depth=2 consults the first two layers only; both are ownership
         # scoped, and the personal layer also filters on layer metadata.
         assert calls == [
-            {"workspace_id": {"$eq": "ws-1"}},
+            _workspace_where(),
             {
                 "$and": [
                     {"layer": {"$eq": "personal"}},
@@ -762,12 +783,7 @@ class TestRetrievalGatewayPlan:
         # curriculum fallback still runs with its own layer filter.
         mock_vs.query.assert_awaited_once()
         _, kwargs = mock_vs.query.call_args
-        assert kwargs["where"] == {
-            "$or": [
-                {"layer": {"$eq": "curriculum"}},
-                {"layer": {"$eq": ""}},
-            ]
-        }
+        assert kwargs["where"] == _curriculum_where()
 
     async def test_non_global_layer_skipped_without_workspace_id(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
@@ -824,7 +840,36 @@ class TestRetrievalGatewayPlan:
         await gateway.search("cells", "ws-1", limit=5, plan=plan)
 
         _, kwargs = mock_vs.query.call_args
-        assert kwargs["where"] == {"workspace_id": {"$eq": "ws-1"}}
+        assert kwargs["where"] == _workspace_where()
+
+    @pytest.mark.parametrize("layer", ["platform", "external"])
+    async def test_global_layer_filter_ignores_workspace_ownership(self, monkeypatch, layer):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload("platform doc", "ko-global", 0.1))
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-global", workspace_id="")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(layers=[layer], primary_source="kml", depth=1)
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        # Global layers never push workspace ownership into the query: the
+        # post-hydration global scope would discard those results anyway.
+        _, kwargs = mock_vs.query.call_args
+        assert kwargs["where"] == {"layer": {"$eq": layer}}
+        assert [r.ko_id for r in results] == ["ko-global"]
 
     async def test_plan_merges_layers_by_relevance_not_layer_order(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
@@ -835,7 +880,7 @@ class TestRetrievalGatewayPlan:
         monkeypatch.setattr("src.config.settings.enable_reranker", False)
 
         async def query(embedding, n_results=5, where=None):
-            if where == {"workspace_id": {"$eq": "ws-1"}}:
+            if where == _workspace_where():
                 # Two weak workspace matches fill the limit.
                 return {
                     "documents": ["weak one", "weak two"],
@@ -1075,12 +1120,7 @@ class TestRetrievalGatewayPlan:
 
         mock_vs.query.assert_awaited_once()
         _, kwargs = mock_vs.query.call_args
-        assert kwargs["where"] == {
-            "$or": [
-                {"layer": {"$eq": "curriculum"}},
-                {"layer": {"$eq": ""}},
-            ]
-        }
+        assert kwargs["where"] == _curriculum_where()
 
 
 class TestPGVectorStoreWhereTranslation:
@@ -1160,13 +1200,89 @@ class TestPGVectorStoreWhereTranslation:
         await store.query(
             [0.1, 0.2],
             n_results=5,
-            where={"workspace_id": {"$eq": "ws-1"}},
+            where={"workspace_id": {"$eq": "11111111-1111-1111-1111-111111111111"}},
         )
 
         sql, params = executed[0]
         assert "knowledge_objects" in sql
         assert "ko_scope.workspace_id = CAST(:workspace_id AS uuid)" in sql
-        assert params["workspace_id"] == "ws-1"
+        assert params["workspace_id"] == "11111111-1111-1111-1111-111111111111"
+
+    async def test_invalid_workspace_filter_matches_nothing(self, monkeypatch):
+        from src.rag import pgvector_store
+
+        executed: list[tuple[str, dict]] = []
+
+        class FakeResult:
+            def fetchall(self):
+                return []
+
+        class FakeSession:
+            async def execute(self, statement, params):
+                executed.append((str(statement), params))
+                return FakeResult()
+
+        class FakeSessionContext:
+            async def __aenter__(self):
+                return FakeSession()
+
+            async def __aexit__(self, *exc_info):
+                return False
+
+        monkeypatch.setattr(
+            pgvector_store,
+            "async_session_factory",
+            lambda: lambda: FakeSessionContext(),
+        )
+        store = pgvector_store.PGVectorStore(collection_name="test")
+
+        await store.query(
+            [0.1, 0.2],
+            n_results=5,
+            where={"workspace_id": {"$eq": "ws-1"}},
+        )
+
+        sql, params = executed[0]
+        assert "FALSE" in sql
+        assert "CAST(:workspace_id AS uuid)" not in sql
+        assert "workspace_id" not in params
+
+    async def test_curriculum_legacy_filter_excludes_owned_objects(self, monkeypatch):
+        from src.rag import pgvector_store
+
+        executed: list[tuple[str, dict]] = []
+
+        class FakeResult:
+            def fetchall(self):
+                return []
+
+        class FakeSession:
+            async def execute(self, statement, params):
+                executed.append((str(statement), params))
+                return FakeResult()
+
+        class FakeSessionContext:
+            async def __aenter__(self):
+                return FakeSession()
+
+            async def __aexit__(self, *exc_info):
+                return False
+
+        monkeypatch.setattr(
+            pgvector_store,
+            "async_session_factory",
+            lambda: lambda: FakeSessionContext(),
+        )
+        store = pgvector_store.PGVectorStore(collection_name="test")
+
+        await store.query([0.1, 0.2], n_results=5, where=_curriculum_where())
+
+        sql, params = executed[0]
+        # Legacy empty-layer chunks are only eligible when no workspace owns
+        # them, so workspace chunks cannot crowd the curriculum window.
+        assert "NOT EXISTS (SELECT 1 FROM knowledge_objects AS ko_scope" in sql
+        assert "ko_scope.workspace_id IS NOT NULL" in sql
+        assert "curriculum" in params.values()
 
     async def test_and_filter_translates_every_condition(self, monkeypatch):
         from src.rag import pgvector_store
@@ -1493,7 +1609,7 @@ class TestRetrievalAPI:
                     "/api/v1/retrieval/search",
                     params=[
                         ("q", "biology"),
-                        ("workspace_id", "ws-1"),
+                        ("workspace_id", "11111111-1111-1111-1111-111111111111"),
                         ("layer", "workspace"),
                         ("layer", "curriculum"),
                         ("strategy", "hybrid"),
@@ -1508,6 +1624,27 @@ class TestRetrievalAPI:
         assert plan.strategy == "hybrid"
         assert plan.depth == 2
         assert plan.threshold == pytest.approx(0.5)
+        assert (
+            mock_gateway.search.await_args.kwargs["workspace_id"]
+            == "11111111-1111-1111-1111-111111111111"
+        )
+
+    async def test_search_rejects_malformed_workspace_id(self):
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+
+        app = FastAPI()
+        import src.api.retrieval as retrieval_module
+
+        app.include_router(retrieval_module.router)
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get(
+                "/api/v1/retrieval/search",
+                params={"q": "biology", "workspace_id": "not-a-uuid", "layer": "workspace"},
+            )
+            assert resp.status_code == 422
 
 
 class TestKnowledgeRouter:

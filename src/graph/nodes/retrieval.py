@@ -2,6 +2,7 @@
 
 import re
 
+from src.core.retrieval.router import WORKSPACE_SUFFICIENCY_THRESHOLD
 from src.graph.state import AgentState
 from src.retrieval.adapter import RetrievalFilter, RetrievalResult, VectorStoreAdapter
 from src.schemas.streaming import TokenChunk
@@ -84,10 +85,13 @@ class RetrievalNode:
             limit=N_RESULTS,
         )
         # The router falls back to global curriculum when the workspace has no
-        # strong match. Only workspace-owned results may shortcut the normal
-        # grade/subject/quality pipeline; a global fallback must go through it.
+        # strong match. Only workspace-owned results above the sufficiency
+        # threshold may shortcut the normal grade/subject/quality pipeline; a
+        # weak workspace match (or global fallback) must go through it.
         workspace_results = [r for r in results if r.workspace_id == state.workspace_id]
         if not workspace_results:
+            return False
+        if max(r.score for r in workspace_results) < WORKSPACE_SUFFICIENCY_THRESHOLD:
             return False
         converted = [kml_result_to_adapter(r) for r in workspace_results]
         self._set_chunks(state, converted)

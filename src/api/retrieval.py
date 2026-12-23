@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 import structlog
 from fastapi import APIRouter, Query
 
@@ -55,7 +57,7 @@ def _get_builder() -> EvidencePackageBuilder:
 @router.get("/search", response_model=EvidencePackage)
 async def search(
     q: str = Query(..., min_length=1),
-    workspace_id: str | None = Query(None),
+    workspace_id: UUID | None = Query(None),
     limit: int = Query(10, ge=1, le=50),
     layer: list[str] | None = Query(None, description="Layer priority order (highest first)"),
     strategy: str | None = Query(None, description="Retrieval strategy: vector_only or hybrid"),
@@ -69,20 +71,21 @@ async def search(
     ),
 ):
     gateway = _get_gateway()
+    workspace = str(workspace_id) if workspace_id else None
     plan: RoutingPlan | None = None
     if any(value is not None for value in (layer, strategy, depth, threshold)):
-        layers = layer or (["workspace", "curriculum"] if workspace_id else ["curriculum"])
+        layers = layer or (["workspace", "curriculum"] if workspace else ["curriculum"])
         plan = RoutingPlan(
             layers=layers,
-            primary_source="kml" if workspace_id else "legacy",
+            primary_source="kml" if workspace else "legacy",
             strategy=strategy or "vector_only",
             depth=depth if depth is not None else len(layers),
             threshold=threshold or 0.0,
         )
 
     if plan is None:
-        results = await gateway.search(q=q, workspace_id=workspace_id, limit=limit)
+        results = await gateway.search(q=q, workspace_id=workspace, limit=limit)
     else:
-        results = await gateway.search(q=q, workspace_id=workspace_id, limit=limit, plan=plan)
+        results = await gateway.search(q=q, workspace_id=workspace, limit=limit, plan=plan)
     pkg = _get_builder().build(query=q, results=results)
     return pkg
