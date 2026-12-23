@@ -277,6 +277,8 @@ class PipelineOrchestrator:
                     "source_type": ko_meta.get("source_type") or c.get("source_type", ""),
                     "source_file": c.get("source_file") or ko_meta.get("source_file", ""),
                     "page_number": c.get("page_number") or 0,
+                    # KMAS layer; empty for legacy/global curriculum chunks.
+                    "layer": ko_meta.get("layer") or c.get("layer", ""),
                 }
             )
 

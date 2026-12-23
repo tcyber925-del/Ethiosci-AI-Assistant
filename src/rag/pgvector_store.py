@@ -1,4 +1,5 @@
 import json
+import re
 import time
 import uuid
 from typing import Optional
@@ -19,6 +20,75 @@ from src.rag.embedding_space import (
 )
 
 logger = structlog.get_logger()
+
+# Metadata keys are interpolated into SQL, so only plain identifiers are
+# accepted; anything else is rejected instead of reaching the statement.
+_METADATA_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _translate_where(where: dict, params: dict) -> str:
+    """Translate a Chroma-style filter into a SQL predicate.
+
+    Supports ``$eq`` conditions, ``$and`` and ``$or`` groups, matching the
+    subset of the Chroma filter language used by the retrieval adapters.
+    """
+    clauses: list[str] = []
+    for key, condition in where.items():
+        if key in ("$and", "$or"):
+            if not isinstance(condition, list) or not condition:
+                raise ValueError(f"{key} requires a non-empty list of filters")
+            joiner = " AND " if key == "$and" else " OR "
+            subclauses = [_translate_where(cond, params) for cond in condition]
+            clauses.append(f"({joiner.join(subclauses)})")
+            continue
+        if not isinstance(condition, dict) or "$eq" not in condition:
+            raise ValueError(f"Unsupported where condition for {key!r}: {condition!r}")
+        if not _METADATA_KEY_RE.match(key):
+            raise ValueError(f"Unsupported metadata key: {key!r}")
+        value = condition["$eq"]
+        param = key if key not in params else f"{key}_{len(params)}"
+        if key == "subject":
+            # Legacy chunks lack the subject field - they are all biology.
+            clauses.append(
+                "COALESCE(NULLIF(knowledge_embeddings.metadata->>'subject', ''), "
+                f"'biology') = :{param}"
+            )
+            params[param] = str(value)
+            continue
+        if key == "workspace_id":
+            # Ownership lives on the Knowledge Object, not the chunk metadata.
+            # The KML gateway uses this pseudo-key to keep the vector query
+            # inside one workspace instead of scoping after hydration.
+            if str(value):
+                try:
+                    uuid.UUID(str(value))
+                except ValueError:
+                    # A malformed id cannot own any object. Match nothing
+                    # instead of letting PostgreSQL raise on the uuid cast.
+                    logger.warning("invalid_workspace_id_filter")
+                    clauses.append("FALSE")
+                    continue
+                clauses.append(
+                    "EXISTS (SELECT 1 FROM knowledge_objects AS ko_scope "
+                    "WHERE ko_scope.id = knowledge_embeddings.knowledge_object_id "
+                    f"AND ko_scope.workspace_id = CAST(:{param} AS uuid))"
+                )
+                params[param] = str(value)
+            else:
+                # Empty means "global": no workspace owns the object.
+                clauses.append(
+                    "NOT EXISTS (SELECT 1 FROM knowledge_objects AS ko_scope "
+                    "WHERE ko_scope.id = knowledge_embeddings.knowledge_object_id "
+                    "AND ko_scope.workspace_id IS NOT NULL)"
+                )
+            continue
+        clauses.append(
+            f"COALESCE(knowledge_embeddings.metadata->>'{key}', '') = :{param}"
+        )
+        params[param] = str(value)
+    if not clauses:
+        raise ValueError("Empty where clause")
+    return " AND ".join(clauses)
 
 # Group the vectors currently stored by their actual dimension and the model
 # recorded when they were written. array_length() is the ground truth for
@@ -167,6 +237,9 @@ class PGVectorStore:
                         "heading": meta.get("heading", ""),
                         "page_number": meta.get("page_number", 0),
                         "chunk_index": meta.get("chunk_index", i),
+                        # KMAS layer (platform/curriculum/organization/workspace/
+                        # personal/memory/external); empty for legacy chunks.
+                        "layer": meta.get("layer", ""),
                         # Which embedding space produced this chunk. Queries
                         # are validated against these fields.
                         "embedding_model": meta.get("embedding_model") or resolved_model,
@@ -247,24 +320,9 @@ class PGVectorStore:
         wheres = ["1=1"]
         params = {"query_vec": emb_str, "limit": n_results}
         if where:
-            # to_metadata_filter() returns either a single filter dict or
-            # {"$and": [filter, ...]} when multiple filters are combined.
-            conditions = where.get("$and") if set(where.keys()) == {"$and"} else [where]
-            for cond in conditions:
-                for key, condition in cond.items():
-                    if isinstance(condition, dict) and "$eq" in condition:
-                        value = condition["$eq"]
-                        if key == "subject":
-                            # Legacy chunks lack the subject field — they are all biology
-                            wheres.append(
-                                "COALESCE(NULLIF(knowledge_embeddings.metadata->>'subject', ''), "
-                                "'biology') = :subject"
-                            )
-                        else:
-                            wheres.append(
-                                f"COALESCE(knowledge_embeddings.metadata->>'{key}', '') = :{key}"
-                            )
-                        params[key] = str(value)
+            # to_chroma_where() returns a single filter dict or a group such as
+            # {"$and": [filter, ...]}; $or groups come from the KML gateway.
+            wheres.append(_translate_where(where, params))
 
         async with factory() as session:
             spaces = await self._load_embedding_spaces(session)

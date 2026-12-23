@@ -79,10 +79,17 @@ async def _gather_workspace_context(workspace_id: str | None, topic: str) -> str
     if not workspace_id:
         return None
     try:
-        from src.core.retrieval.router import create_knowledge_router
+        from src.core.retrieval.router import create_knowledge_router, workspace_only_plan
 
         router = create_knowledge_router()
-        results = await router.route_and_search(topic, workspace_id=workspace_id, limit=5)
+        # Workspace context must stay workspace-only: the router's default plan
+        # falls back to global curriculum, which would be mislabelled here.
+        results = await router.route_and_search(
+            topic,
+            workspace_id=workspace_id,
+            limit=5,
+            plan=workspace_only_plan(),
+        )
         if not results:
             return None
         sections = []

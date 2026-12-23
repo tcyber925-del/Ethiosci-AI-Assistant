@@ -28,4 +28,6 @@ class TrustRanker:
                 score += LESSON_REFERENCE_BONUS
         if workspace_id and result.workspace_id == workspace_id:
             score += WORKSPACE_MATCH_BONUS
-        return score
+        # Scores are compared against thresholds defined on the [0, 1] scale,
+        # so bonuses must not push a result above it.
+        return min(1.0, max(0.0, score))

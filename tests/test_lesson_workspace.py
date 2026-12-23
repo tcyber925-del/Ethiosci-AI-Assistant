@@ -85,7 +85,7 @@ class TestLessonPlanWorkspace:
         )
 
         class FakeRouter:
-            async def route_and_search(self, query, workspace_id=None, limit=10):
+            async def route_and_search(self, query, workspace_id=None, limit=10, plan=None):
                 return [kml_result]
 
         generate = AsyncMock(return_value=_agent_result())

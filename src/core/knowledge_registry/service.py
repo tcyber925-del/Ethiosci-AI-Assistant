@@ -69,6 +69,11 @@ class KnowledgeRegistry:
         self, ko: NewKnowledgeObject
     ) -> tuple[KnowledgeObject, list[KnowledgeEvent]]:
         events: list[KnowledgeEvent] = []
+        # Seed the KMAS layer for the ingestion pipeline: workspace-owned
+        # objects are the "workspace" layer, everything else is global
+        # curriculum. Callers may still set an explicit layer.
+        metadata = dict(ko.metadata or {})
+        metadata.setdefault("layer", "workspace" if ko.workspace_id else "curriculum")
         async with self._session_factory() as db:
             row = KnowledgeObjectModel(
                 workspace_id=UUID(ko.workspace_id) if ko.workspace_id else None,
@@ -77,7 +82,7 @@ class KnowledgeRegistry:
                 title=ko.title,
                 content_type=ko.content_type,
                 content_hash=ko.content_hash,
-                ko_metadata=ko.metadata,
+                ko_metadata=metadata,
             )
             db.add(row)
             await db.flush()

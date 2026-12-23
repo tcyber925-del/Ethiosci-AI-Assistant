@@ -52,11 +52,60 @@ class TestRetrievalNodeWorkspace:
         assert out.context
         adapter.search.assert_not_called()
 
+    async def test_only_sufficient_workspace_results_are_used(self):
+        adapter = MagicMock()
+        router = FakeRouter(
+            [
+                _kml_result("ko-strong", "strong workspace match", score=0.9),
+                _kml_result("ko-weak", "weak workspace match", score=0.4),
+            ]
+        )
+        node = RetrievalNode(adapter, retrieval_router=router)
+
+        state = AgentState(user_message="cells", workspace_id="ws-1")
+        out = await node(state)
+
+        # One strong hit must not drag weak chunks past the sufficiency gate.
+        assert [c["source_id"] for c in out.retrieved_chunks] == ["ko-strong"]
+        adapter.search.assert_not_called()
+
+    async def test_weak_workspace_result_does_not_shortcut_curriculum(self):
+        adapter = MagicMock()
+        adapter.search = AsyncMock(return_value=[_adapter_result("cell division basics")])
+        adapter.format_context = lambda results: "curriculum context"
+        # The router merges the curriculum fallback when the workspace score is
+        # below its sufficiency threshold, so a weak workspace match must not
+        # bypass the grade/subject/quality pipeline.
+        router = FakeRouter([_kml_result("ko-1", "weak workspace match", score=0.4)])
+        node = RetrievalNode(adapter, retrieval_router=router)
+
+        state = AgentState(user_message="cell division", grade_level=10, workspace_id="ws-1")
+        out = await node(state)
+
+        adapter.search.assert_awaited()
+        assert out.retrieved_chunks[0]["source_id"] == "legacy-1"
+
     async def test_falls_back_to_curriculum_when_workspace_empty(self):
         adapter = MagicMock()
         adapter.search = AsyncMock(return_value=[_adapter_result("cell division basics")])
         adapter.format_context = lambda results: "curriculum context"
         router = FakeRouter([])
+        node = RetrievalNode(adapter, retrieval_router=router)
+
+        state = AgentState(user_message="cell division", grade_level=10, workspace_id="ws-1")
+        out = await node(state)
+
+        adapter.search.assert_awaited()
+        assert out.retrieved_chunks[0]["source_id"] == "legacy-1"
+
+    async def test_global_router_fallback_does_not_bypass_curriculum_filters(self):
+        adapter = MagicMock()
+        adapter.search = AsyncMock(return_value=[_adapter_result("cell division basics")])
+        adapter.format_context = lambda results: "curriculum context"
+        # The router may mix global curriculum into the workspace plan; that
+        # must not count as a successful workspace search.
+        router = FakeRouter([_kml_result("ko-global", "global curriculum")])
+        router.results[0].workspace_id = ""
         node = RetrievalNode(adapter, retrieval_router=router)
 
         state = AgentState(user_message="cell division", grade_level=10, workspace_id="ws-1")
