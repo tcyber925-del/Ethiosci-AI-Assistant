@@ -4,6 +4,7 @@ Maintains a parallel BM25 index over the same text chunks stored in ChromaDB.
 Persisted to disk via pickle for fast reload.
 """
 
+import asyncio
 import os
 import pickle
 import re
@@ -54,6 +55,18 @@ class BM25Index:
         # Fingerprint of the vector store this index was built from. Used to
         # detect stale pickles after re-ingestion or deletion.
         self._stamp: Optional[str] = None
+        # Serializes staleness checks, rebuilds and searches over this shared
+        # singleton; recreated per event loop (an asyncio.Lock binds to one).
+        self._rebuild_lock: Optional[asyncio.Lock] = None
+        self._rebuild_lock_loop = None
+
+    def rebuild_lock(self) -> asyncio.Lock:
+        """Process-wide lock for operations that mutate or read the index."""
+        loop = asyncio.get_running_loop()
+        if self._rebuild_lock is None or self._rebuild_lock_loop is not loop:
+            self._rebuild_lock = asyncio.Lock()
+            self._rebuild_lock_loop = loop
+        return self._rebuild_lock
 
     def build(
         self,
@@ -103,7 +116,7 @@ class BM25Index:
                 continue
             candidates.append(
                 {
-                    "doc_id": self._doc_ids[i],
+                    "doc_id": self._doc_ids[i] if i < len(self._doc_ids) else "",
                     "score": float(score),
                     "metadata": meta,
                     "index": i,

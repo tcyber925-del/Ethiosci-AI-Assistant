@@ -13,10 +13,10 @@ from src.database.session import async_session_factory
 logger = structlog.get_logger()
 
 # The BM25 staleness check asks for the fingerprint on every hybrid search.
-# A short TTL keeps that from becoming a full-table aggregate per query while
-# bounding cross-process staleness after an ingest/delete elsewhere. The cache
-# lives on each store instance, not the module, so it cannot leak between
-# databases or collections.
+# A short TTL keeps that from becoming a full-table aggregate per query. The
+# trade-off: an ingest/delete from another process can leave a deleted chunk
+# retrievable through BM25 for up to this window. The cache is per store
+# instance, which bounds but does not eliminate that window.
 _FINGERPRINT_TTL_SECONDS = 15.0
 
 

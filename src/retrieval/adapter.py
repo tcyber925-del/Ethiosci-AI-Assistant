@@ -224,45 +224,49 @@ class VectorStoreAdapter:
             # results are still usable, so degrade to "no BM25 results".
             logger.exception("bm25_fingerprint_failed")
             return []
-        if not self.bm25_index.exists() or await asyncio.to_thread(
-            self.bm25_index.is_stale, stamp
-        ):
-            try:
-                await self.build_bm25_index(stamp=stamp)
-            except Exception:
-                logger.exception("bm25_lazy_build_failed")
-            # Never answer from an index that no longer matches the store: a
-            # failed rebuild must not resurrect deleted chunks.
+        # The BM25 index is a process-wide singleton: hold its lock across the
+        # freshness check, any rebuild, the search and the metadata read so a
+        # concurrent request never sees it cleared or half-built.
+        async with self.bm25_index.rebuild_lock():
             if not self.bm25_index.exists() or await asyncio.to_thread(
                 self.bm25_index.is_stale, stamp
             ):
+                try:
+                    await self.build_bm25_index(stamp=stamp)
+                except Exception:
+                    logger.exception("bm25_lazy_build_failed")
+                # Never answer from an index that no longer matches the store: a
+                # failed rebuild must not resurrect deleted chunks.
+                if not self.bm25_index.exists() or await asyncio.to_thread(
+                    self.bm25_index.is_stale, stamp
+                ):
+                    return []
+
+            try:
+                bm25_results = await asyncio.to_thread(
+                    self.bm25_index.search,
+                    query,
+                    n_results,
+                    grade_level,
+                    source_type,
+                    subject,
+                )
+            except Exception:
+                logger.exception("bm25_search_failed")
                 return []
 
-        try:
-            bm25_results = await asyncio.to_thread(
-                self.bm25_index.search,
-                query,
-                n_results,
-                grade_level,
-                source_type,
-                subject,
-            )
-        except Exception:
-            logger.exception("bm25_search_failed")
-            return []
-
-        retrieved = []
-        for r in bm25_results:
-            doc_text = self.bm25_index.get_document_text(r["index"])
-            retrieved.append(
-                {
-                    "content": doc_text,
-                    "metadata": r.get("metadata", {}),
-                    "bm25_score": r["score"],
-                    "doc_id": r["doc_id"],
-                }
-            )
-        return retrieved
+            retrieved = []
+            for r in bm25_results:
+                doc_text = self.bm25_index.get_document_text(r["index"])
+                retrieved.append(
+                    {
+                        "content": doc_text,
+                        "metadata": r.get("metadata", {}),
+                        "bm25_score": r["score"],
+                        "doc_id": r["doc_id"],
+                    }
+                )
+            return retrieved
 
     def _merge_results(
         self,
