@@ -650,7 +650,7 @@ class TestRetrievalGatewayPlan:
         monkeypatch.setattr("src.config.settings.enable_reranker", False)
         calls: list[dict | None] = []
 
-        async def query(embedding, n_results=5, where=None):
+        async def query(embedding, n_results=5, where=None, query_model=None):
             calls.append(where)
             if len(calls) == 1:
                 return _vector_payload("workspace cells", "ko-ws", 0.2)
@@ -728,7 +728,7 @@ class TestRetrievalGatewayPlan:
         monkeypatch.setattr("src.config.settings.enable_reranker", False)
         calls: list[dict | None] = []
 
-        async def query(embedding, n_results=5, where=None):
+        async def query(embedding, n_results=5, where=None, query_model=None):
             calls.append(where)
             return _vector_payload()
 
@@ -926,7 +926,7 @@ class TestRetrievalGatewayPlan:
 
         monkeypatch.setattr("src.config.settings.enable_reranker", False)
 
-        async def query(embedding, n_results=5, where=None):
+        async def query(embedding, n_results=5, where=None, query_model=None):
             if where == _workspace_where():
                 # Two weak workspace matches fill the limit.
                 return {
@@ -1465,7 +1465,7 @@ class TestPGVectorStoreWhereTranslation:
                 return []
 
         class FakeSession:
-            async def execute(self, statement, params):
+            async def execute(self, statement, params=None):
                 executed.append((str(statement), params))
                 return FakeResult()
 
@@ -1496,7 +1496,7 @@ class TestPGVectorStoreWhereTranslation:
             where={"layer": {"$eq": "workspace"}},
         )
 
-        sql, params = executed[0]
+        sql, params = executed[-1]
         assert "metadata->>'layer'" in sql
         assert params["layer"] == "workspace"
 
@@ -1510,7 +1510,7 @@ class TestPGVectorStoreWhereTranslation:
                 return []
 
         class FakeSession:
-            async def execute(self, statement, params):
+            async def execute(self, statement, params=None):
                 executed.append((str(statement), params))
                 return FakeResult()
 
@@ -1534,7 +1534,7 @@ class TestPGVectorStoreWhereTranslation:
             where={"workspace_id": {"$eq": "11111111-1111-1111-1111-111111111111"}},
         )
 
-        sql, params = executed[0]
+        sql, params = executed[-1]
         assert "knowledge_objects" in sql
         assert "ko_scope.workspace_id = CAST(:workspace_id AS uuid)" in sql
         assert params["workspace_id"] == "11111111-1111-1111-1111-111111111111"
@@ -1549,7 +1549,7 @@ class TestPGVectorStoreWhereTranslation:
                 return []
 
         class FakeSession:
-            async def execute(self, statement, params):
+            async def execute(self, statement, params=None):
                 executed.append((str(statement), params))
                 return FakeResult()
 
@@ -1573,7 +1573,7 @@ class TestPGVectorStoreWhereTranslation:
             where={"workspace_id": {"$eq": "ws-1"}},
         )
 
-        sql, params = executed[0]
+        sql, params = executed[-1]
         assert "FALSE" in sql
         assert "CAST(:workspace_id AS uuid)" not in sql
         assert "workspace_id" not in params
@@ -1588,7 +1588,7 @@ class TestPGVectorStoreWhereTranslation:
                 return []
 
         class FakeSession:
-            async def execute(self, statement, params):
+            async def execute(self, statement, params=None):
                 executed.append((str(statement), params))
                 return FakeResult()
 
@@ -1608,7 +1608,7 @@ class TestPGVectorStoreWhereTranslation:
 
         await store.query([0.1, 0.2], n_results=5, where=_curriculum_where())
 
-        sql, params = executed[0]
+        sql, params = executed[-1]
         # Legacy empty-layer chunks are only eligible when no workspace owns
         # them, so workspace chunks cannot crowd the curriculum window.
         assert "NOT EXISTS (SELECT 1 FROM knowledge_objects AS ko_scope" in sql
@@ -1625,7 +1625,7 @@ class TestPGVectorStoreWhereTranslation:
                 return []
 
         class FakeSession:
-            async def execute(self, statement, params):
+            async def execute(self, statement, params=None):
                 executed.append((str(statement), params))
                 return FakeResult()
 
@@ -1654,7 +1654,7 @@ class TestPGVectorStoreWhereTranslation:
             },
         )
 
-        sql, params = executed[0]
+        sql, params = executed[-1]
         assert "metadata->>'layer'" in sql
         assert "metadata->>'grade_level'" in sql
         assert params["layer"] == "workspace"
@@ -1670,7 +1670,7 @@ class TestPGVectorStoreWhereTranslation:
                 return []
 
         class FakeSession:
-            async def execute(self, statement, params):
+            async def execute(self, statement, params=None):
                 executed.append((str(statement), params))
                 return FakeResult()
 
@@ -1699,7 +1699,7 @@ class TestPGVectorStoreWhereTranslation:
             },
         )
 
-        sql, params = executed[0]
+        sql, params = executed[-1]
         assert " OR " in sql
         assert sql.count("metadata->>'layer'") == 2
         assert "curriculum" in params.values()
@@ -1713,6 +1713,13 @@ class TestPGVectorStoreWhereTranslation:
         class FakeSession:
             def add(self, obj):
                 added.append(obj)
+
+            async def execute(self, statement, params=None):
+                class _Result:
+                    def fetchall(self):
+                        return []
+
+                return _Result()
 
             async def commit(self):
                 pass
