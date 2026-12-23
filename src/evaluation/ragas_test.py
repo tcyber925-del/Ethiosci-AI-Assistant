@@ -7,15 +7,37 @@ Measures:
 - Context Recall: Was all relevant context retrieved?
 - Context Precision: Was the retrieved context relevant?
 
+Ragas and datasets are optional. Without them the harness falls back to
+heuristic scoring, which leaves context recall and precision at 0.0. Every
+result reports the path that ran under ``method`` (``ragas``, ``heuristic`` or
+``error``).
+
 Usage:
     python -m src.evaluation.ragas_test
 """
 
+import importlib.util
 import json
 import os
 from typing import Optional
 
 GOLD_SET_PATH = os.path.join(os.path.dirname(__file__), "gold_set.json")
+
+
+def _module_available(name: str) -> bool:
+    return importlib.util.find_spec(name) is not None
+
+
+def eval_path() -> str:
+    """Return the evaluation path that will run: ``"ragas"`` or ``"heuristic"``.
+
+    Ragas and datasets are optional (the ``eval`` extra). When they are not
+    installed the harness falls back to heuristic scoring, which cannot measure
+    context recall or precision.
+    """
+    if _module_available("ragas") and _module_available("datasets"):
+        return "ragas"
+    return "heuristic"
 
 
 def load_gold_set() -> list[dict]:
@@ -130,11 +152,14 @@ async def evaluate_with_ragas(
             "answer_relevancy": result.get("answer_relevancy", 0),
             "context_recall": result.get("context_recall", 0),
             "context_precision": result.get("context_precision", 0),
+            "method": "ragas",
         }
-    except ImportError:
-        return _heuristic_eval(questions, answers, contexts, ground_truths)
+    except ImportError as exc:
+        fallback = _heuristic_eval(questions, answers, contexts, ground_truths)
+        fallback["fallback_reason"] = f"ragas or datasets unavailable: {exc}"
+        return fallback
     except Exception as e:
-        return {"error": str(e)}
+        return {"error": str(e), "method": "error"}
 
 
 def _heuristic_eval(
@@ -185,9 +210,17 @@ if __name__ == "__main__":
     import asyncio
 
     async def main():
+        path = eval_path()
         print(f"Gold set: {len(load_gold_set())} items")
-        print("Evaluation module ready.")
+        print(f"Evaluation path: {path}")
+        if path == "heuristic":
+            print(
+                "Ragas/datasets not installed; using the heuristic fallback, "
+                "which reports 0.0 for context recall and precision."
+            )
+            print("Install them with: uv pip install ragas datasets")
         print("Use: from src.evaluation.ragas_test import run_evaluation")
         print("     results = await run_evaluation(answers, contexts)")
+        print("     results['method'] reports 'ragas', 'heuristic' or 'error'")
 
     asyncio.run(main())

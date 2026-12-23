@@ -1,8 +1,8 @@
 """
-VectorStoreAdapter — hybrid search over ChromaDB (dense) + BM25 (sparse) + reranking.
+VectorStoreAdapter — hybrid search over pgvector (dense) + BM25 (sparse) + reranking.
 
-All retrieval-adjacent code goes through this interface.
-ChromaDB can be swapped without touching agents or ingestion.
+All retrieval-adjacent code goes through this interface, so the vector store
+backend can be swapped without touching agents or ingestion.
 """
 
 from typing import Optional
@@ -43,7 +43,8 @@ class RetrievalFilter:
         self.language = language
         self.subject = subject.lower() if subject else None
 
-    def to_chroma_where(self) -> Optional[dict]:
+    def to_metadata_filter(self) -> Optional[dict]:
+        """Build a vector-store metadata filter from the retrieval constraints."""
         filters = []
         if self.grade_level:
             filters.append({"grade_level": {"$eq": self.grade_level}})
@@ -104,7 +105,7 @@ class VectorStoreAdapter:
         n_results: int,
         filter_obj: Optional[RetrievalFilter],
     ) -> list[RetrievalResult]:
-        """Hybrid: dense (ChromaDB) + sparse (BM25) → merge → rerank → top-k."""
+        """Hybrid: dense (pgvector) + sparse (BM25) → merge → rerank → top-k."""
         grade_level = filter_obj.grade_level if filter_obj else None
         source_type = filter_obj.source_type if filter_obj else None
         subject = filter_obj.subject if filter_obj else None
@@ -156,7 +157,7 @@ class VectorStoreAdapter:
     ) -> list[RetrievalResult]:
         """Pure dense search (original behavior)."""
         query_embedding = await self.embedder.embed_text(query)
-        where = filter_obj.to_chroma_where() if filter_obj else None
+        where = filter_obj.to_metadata_filter() if filter_obj else None
 
         results = await self.vector_store.query(
             query_embedding=query_embedding,
@@ -187,7 +188,7 @@ class VectorStoreAdapter:
     ) -> list[dict]:
         """Dense search returning raw dicts for merging."""
         query_embedding = await self.embedder.embed_text(query)
-        where = filter_obj.to_chroma_where() if filter_obj else None
+        where = filter_obj.to_metadata_filter() if filter_obj else None
 
         results = await self.vector_store.query(
             query_embedding=query_embedding,
@@ -347,15 +348,8 @@ class VectorStoreAdapter:
         return await self.vector_store.count()
 
     async def build_bm25_index(self):
-        """Build BM25 index from all documents in the vector store."""
-        if self.vector_store._use_pgvector:
-            all_docs = await self.vector_store._get_pg().get_all()
-        else:
-            collection = self.vector_store._get_collection()
-            if collection is None:
-                logger.warning("bm25_build_skipped_pgvector_store")
-                return
-            all_docs = collection.get(include=["documents", "metadatas"])
+        """Build BM25 index from all documents in the pgvector store."""
+        all_docs = await self.vector_store._get_pg().get_all()
 
         if not all_docs["documents"]:
             logger.warning("bm25_build_no_documents")

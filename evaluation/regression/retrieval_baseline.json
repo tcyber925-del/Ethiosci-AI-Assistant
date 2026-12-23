@@ -1,0 +1,49 @@
+{
+  "generated_at": "2026-12-22T18:43:03.358828+00:00",
+  "retrieval_path": "bm25",
+  "corpus_chunks": 1276,
+  "k": 5,
+  "metrics": {
+    "recall_at_k": 1.0,
+    "mrr": 0.8333333333333334,
+    "hit_rate": 1.0
+  },
+  "cases": {
+    "photosynthesis-g10": {
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "mitosis-g11": {
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "cell-theory-g9": {
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "dna-replication-g11": {
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "natural-selection-g12": {
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "digestive-system-g10": {
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 1.0
+    },
+    "enzymes-g11": {
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 0.5
+    },
+    "meiosis-g10": {
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 0.5
+    },
+    "ecosystem-g10": {
+      "recall_at_k": 1.0,
+      "reciprocal_rank": 0.5
+    }
+  }
+}
