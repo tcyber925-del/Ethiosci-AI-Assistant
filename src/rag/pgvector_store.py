@@ -55,6 +55,13 @@ _EMBEDDING_INDEX_LOCK_KEY = 0x454D4245  # "EMBE"
 def _clear_space_profile_cache() -> None:
     _space_profile_cache.clear()
 
+# The BM25 staleness check asks for the fingerprint on every hybrid search.
+# A short TTL keeps that from becoming a full-table aggregate per query. The
+# trade-off: an ingest/delete from another process can leave a deleted chunk
+# retrievable through BM25 for up to this window. The cache is per store
+# instance, which bounds but does not eliminate that window.
+_FINGERPRINT_TTL_SECONDS = 15.0
+
 
 def _parse_metadata(raw) -> dict:
     if isinstance(raw, dict):
@@ -84,6 +91,12 @@ class PGVectorStore:
 
     def __init__(self, collection_name: str = None):
         self.collection_name = collection_name or settings.collection_name
+        # Per-store cache: a module-level value would leak between databases
+        # and collections and could not be invalidated per store.
+        self._fingerprint_cache: tuple[float, str] | None = None
+
+    def _invalidate_fingerprint_cache(self) -> None:
+        self._fingerprint_cache = None
 
     async def add_documents(
         self,
@@ -163,6 +176,7 @@ class PGVectorStore:
                 session.add(embedding)
             await session.commit()
         _space_profile_cache.pop(_SPACE_CACHE_KEY, None)
+        self._invalidate_fingerprint_cache()
         logger.info("vectors_added_pgvector", count=n, embedding_model=resolved_model)
 
     async def _acquire_write_lock(self, session) -> None:
@@ -318,12 +332,36 @@ class PGVectorStore:
         ids = [str(r[0]) for r in rows]
         return {"documents": documents, "metadatas": metadatas, "ids": ids}
 
+    async def fingerprint(self) -> str:
+        """Cheap signature of the stored chunks, used to detect stale BM25 indexes.
+
+        A count alone misses "delete one grade, add another" re-ingestion, so
+        include the newest ``created_at`` as well. Cached briefly: this runs on
+        every hybrid search and the aggregate has no index to lean on.
+        """
+        cached = self._fingerprint_cache
+        now = time.monotonic()
+        if cached is not None and now - cached[0] < _FINGERPRINT_TTL_SECONDS:
+            return cached[1]
+        factory = async_session_factory()
+        async with factory() as session:
+            result = await session.execute(
+                sa_text(
+                    "SELECT COUNT(*), COALESCE(MAX(created_at)::text, '') FROM knowledge_embeddings"
+                )
+            )
+            count, newest = result.one()
+        value = f"pgvector:{count}:{newest}"
+        self._fingerprint_cache = (now, value)
+        return value
+
     async def delete_collection(self):
         factory = async_session_factory()
         async with factory() as session:
             await session.execute(sa_text("DELETE FROM knowledge_embeddings"))
             await session.commit()
         _space_profile_cache.pop(_SPACE_CACHE_KEY, None)
+        self._invalidate_fingerprint_cache()
         logger.info("pgvector_collection_cleared")
 
     async def delete_by_grade(self, grade_level: int) -> int:
@@ -335,6 +373,7 @@ class PGVectorStore:
             )
             await session.commit()
         _space_profile_cache.pop(_SPACE_CACHE_KEY, None)
+        self._invalidate_fingerprint_cache()
         logger.info("pgvector_grade_cleared", grade_level=grade_level, deleted=result.rowcount)
         return result.rowcount
 

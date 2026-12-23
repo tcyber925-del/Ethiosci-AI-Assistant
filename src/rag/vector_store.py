@@ -50,6 +50,9 @@ class VectorStore:
     async def embedding_dimension(self) -> int:
         return await self._pgvector.embedding_dimension()
 
+    async def fingerprint(self) -> str:
+        return await self._pgvector.fingerprint()
+
     async def delete_collection(self):
         return await self._pgvector.delete_collection()
 
