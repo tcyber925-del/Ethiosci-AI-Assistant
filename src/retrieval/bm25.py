@@ -14,6 +14,8 @@ from typing import Optional
 import structlog
 from rank_bm25 import BM25Okapi
 
+from src.rag.topic import normalize_topic
+
 logger = structlog.get_logger()
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -91,6 +93,7 @@ class BM25Index:
         grade_level: Optional[int] = None,
         source_type: Optional[str] = None,
         subject: Optional[str] = None,
+        topic: Optional[str] = None,
     ) -> list[dict]:
         """Search BM25 index, optionally filtered by metadata.
 
@@ -113,6 +116,10 @@ class BM25Index:
                 continue
             # Legacy chunks without a subject are biology
             if subject and meta.get("subject", "biology") != subject:
+                continue
+            # Compare normalized forms so a legacy raw label ("3.1
+            # Carbohydrates") still matches a normalized query ("carbohydrates").
+            if topic and normalize_topic(meta.get("topic")) != normalize_topic(topic):
                 continue
             candidates.append(
                 {

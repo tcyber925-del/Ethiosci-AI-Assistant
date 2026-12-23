@@ -92,6 +92,53 @@ class TestLazyBm25Build:
         adapter.build_bm25_index.assert_not_awaited()
 
 
+class TestBm25TopicFilter:
+    async def test_bm25_search_filters_by_topic(self, tmp_index):
+        tmp_index.build(
+            documents=[
+                "glucose is a simple sugar carbohydrate",
+                "dna carries genetic information",
+            ],
+            ids=["bio-1", "bio-2"],
+            metadatas=[
+                {"grade_level": 10, "topic": "3.1 Carbohydrates"},
+                {"grade_level": 10, "topic": "4.1 Genetics"},
+            ],
+            stamp="fp-topic",
+        )
+        vector_store = MagicMock()
+        vector_store._get_pg.return_value = _pg_store("fp-topic")
+        adapter = _make_adapter(vector_store, tmp_index)
+
+        results = await adapter._bm25_search_raw(
+            "sugar information", n_results=5, topic="carbohydrates"
+        )
+
+        # Legacy raw label still matches the normalized query; the other topic is excluded.
+        assert [r["doc_id"] for r in results] == ["bio-1"]
+
+    async def test_hybrid_search_applies_topic_to_bm25_leg(self, tmp_index):
+        from src.retrieval.adapter import RetrievalFilter
+
+        vector_store = MagicMock()
+        vector_store._get_pg.return_value = _pg_store("fp-topic2")
+        vector_store.query = AsyncMock(
+            return_value={"documents": [], "metadatas": [], "distances": [], "ids": []}
+        )
+        adapter = _make_adapter(vector_store, tmp_index)
+        tmp_index.build(
+            documents=["glucose sugar", "dna genetic information"],
+            ids=["d1", "d2"],
+            metadatas=[{"topic": "3.1 Carbohydrates"}, {"topic": "4.1 Genetics"}],
+            stamp="fp-topic2",
+        )
+
+        results = await adapter.search(
+            "sugar genetic", n_results=5, filter_obj=RetrievalFilter(topic="Genetics")
+        )
+
+        assert [r.source_id for r in results] == ["d2"]
+
 class TestStaleIndexInvalidation:
     @staticmethod
     def _mutable_pg(documents: list[str], metadatas: list[dict], ids: list[str]) -> AsyncMock:

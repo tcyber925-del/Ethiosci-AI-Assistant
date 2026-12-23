@@ -3,6 +3,7 @@ from typing import Optional
 import structlog
 
 from src.rag.embedder import Embedder
+from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
 
 logger = structlog.get_logger()
@@ -22,6 +23,7 @@ class Retriever:
         subject: Optional[str] = None,
     ) -> list[dict]:
         query_embedding = await self.embedder.embed_text(query)
+        topic = normalize_topic(topic) or None
 
         filters = []
         if grade_level:
@@ -63,7 +65,15 @@ class Retriever:
                 grade_level=grade_level,
                 falling_back="no_topic_filter",
             )
-            no_topic_where = {"grade_level": {"$eq": grade_level}} if grade_level else None
+            # Drop only the topic predicate; keep every other filter so a
+            # biology request cannot fall back to chemistry chunks.
+            remaining = [f for f in filters if "topic" not in f]
+            if len(remaining) == 1:
+                no_topic_where = remaining[0]
+            elif remaining:
+                no_topic_where = {"$and": remaining}
+            else:
+                no_topic_where = None
             results = await self.vector_store.query(
                 query_embedding=query_embedding,
                 n_results=n_results,

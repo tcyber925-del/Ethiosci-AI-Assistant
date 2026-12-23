@@ -123,7 +123,7 @@ async def test_index_script_upserts_to_chromadb():
         "source_type": "textbook_diagram",
         "grade_level": 10,
         "unit": "Unit 2",
-        "topic": "Cell Biology",
+        "topic": "cell biology",
         "figure_number": 1,
         "image_path": "data/diagrams/10/animal_cell_1.jpg",
     }

@@ -30,7 +30,8 @@ def test_retrieval_filter_stores_fields():
         language="en",
     )
     assert filt.grade_level == 8
-    assert filt.topic == "Cell Biology"
+    # Topic labels are canonicalized so ingestion and retrieval compare the same shape.
+    assert filt.topic == "cell biology"
     assert filt.source_type == "curriculum"
     assert filt.language == "en"
 
@@ -42,7 +43,7 @@ def test_retrieval_filter_to_metadata_filter():
     assert where == {
         "$and": [
             {"grade_level": {"$eq": 8}},
-            {"topic": {"$eq": "Cell Biology"}},
+            {"topic": {"$eq": "cell biology"}},
         ]
     }
 
