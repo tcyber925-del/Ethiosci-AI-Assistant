@@ -154,6 +154,23 @@ class TestTrustRanker:
         ranked = ranker.rerank(results, workspace_id=ws)
         assert ranked[0].ko_id == "2"
 
+    def test_rerank_clamps_boosted_score_to_one(self):
+        from src.core.retrieval.ranking import TrustRanker
+
+        ranker = TrustRanker()
+        results = [
+            RetrievalResult(
+                ko_id="1",
+                title="A",
+                content_type="pdf",
+                score=0.99,
+                matches=[TextMatch(text="a", chunk_index=0, score=0.99)],
+                enrichment={"content_class": "lesson"},
+            ),
+        ]
+        ranked = ranker.rerank(results, workspace_id=None)
+        assert ranked[0].score == 1.0
+
 
 class TestRetrievalGateway:
     async def test_search_returns_results(self):
@@ -180,7 +197,7 @@ class TestRetrievalGateway:
             id="ko-1",
             title="Cell Biology",
             content_type="pdf",
-            workspace_id="ws-1",
+            workspace_id="",
             metadata={},
         )
 
@@ -270,7 +287,7 @@ class TestRetrievalGateway:
             id="ko-1",
             title="Cell Biology",
             content_type="pdf",
-            workspace_id="ws-1",
+            workspace_id="",
             metadata={"enrichment": json.dumps(enrichment_data)},
         )
 
@@ -304,7 +321,7 @@ class TestRetrievalGateway:
             id="ko-1",
             title="Cell Biology",
             content_type="pdf",
-            workspace_id="ws-1",
+            workspace_id="",
             metadata={"enrichment": "not valid json"},
         )
         gateway = RetrievalGateway(
@@ -337,7 +354,7 @@ class TestRetrievalGateway:
             id="ko-1",
             title="Cell Biology",
             content_type="pdf",
-            workspace_id="ws-1",
+            workspace_id="",
             metadata=None,
         )
         gateway = RetrievalGateway(
@@ -373,7 +390,7 @@ class TestRetrievalGateway:
             id="ko-1",
             title="Cell Biology",
             content_type="pdf",
-            workspace_id="ws-1",
+            workspace_id="",
             metadata={},
         )
         gateway = RetrievalGateway(
@@ -410,7 +427,7 @@ class TestRetrievalGateway:
             id="ko-1",
             title="Cell Biology",
             content_type="pdf",
-            workspace_id="ws-1",
+            workspace_id="",
             metadata={},
         )
         mock_reranker = AsyncMock(spec=JinaReranker)
@@ -456,7 +473,7 @@ class TestRetrievalGateway:
             id="ko-1",
             title="Cell Biology",
             content_type="pdf",
-            workspace_id="ws-1",
+            workspace_id="",
             metadata={},
         )
         mock_reranker = AsyncMock(spec=JinaReranker)
@@ -496,7 +513,7 @@ class TestRetrievalGateway:
             id="ko-1",
             title="Cell Biology",
             content_type="pdf",
-            workspace_id="ws-1",
+            workspace_id="",
             metadata={},
         )
 
@@ -574,7 +591,7 @@ def _curriculum_where() -> dict:
 
 
 class TestRetrievalGatewayPlan:
-    async def test_search_without_plan_keeps_single_unfiltered_query(self, monkeypatch):
+    async def test_search_without_plan_keeps_single_query(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
 
         from src.core.retrieval.gateway import RetrievalGateway
@@ -585,7 +602,7 @@ class TestRetrievalGatewayPlan:
         mock_vs = MagicMock()
         mock_vs.query = AsyncMock(return_value=_vector_payload())
         mock_registry = AsyncMock()
-        mock_registry.get.return_value = _knowledge_object("ko-1")
+        mock_registry.get.return_value = _knowledge_object("ko-1", workspace_id="")
 
         gateway = RetrievalGateway(
             embedder=mock_embedder,
@@ -599,6 +616,30 @@ class TestRetrievalGatewayPlan:
         _, kwargs = mock_vs.query.call_args
         assert "where" not in kwargs
         assert kwargs["n_results"] == 30
+
+    async def test_search_without_workspace_excludes_workspace_objects(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        # Membership is unknown without a workspace_id, so another tenant's
+        # workspace object must never be returned by the unfiltered path.
+        mock_registry.get.return_value = _knowledge_object("ko-1", workspace_id="ws-2")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        results = await gateway.search(q="biology", workspace_id=None, limit=10)
+
+        assert results == []
 
     async def test_plan_queries_layers_in_priority_order(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
@@ -994,6 +1035,92 @@ class TestRetrievalGatewayPlan:
 
         assert [r.ko_id for r in results] == ["ko-bio", "ko-phys"]
 
+    async def test_hybrid_fusion_does_not_lower_perfect_dense_match(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        # Perfect dense match with zero lexical overlap (paraphrase/synonym).
+        mock_vs.query = AsyncMock(return_value=_vector_payload("quantum fields", "ko-1", 0.0))
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1", workspace_id="ws-1")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["workspace", "curriculum"],
+            primary_source="kml",
+            strategy="hybrid",
+            depth=2,
+            threshold=0.75,
+        )
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        assert results[0].score == pytest.approx(1.0)
+        # The sufficiency threshold is still met, so the fallback is skipped.
+        mock_vs.query.assert_awaited_once()
+
+    async def test_duplicate_layers_query_once(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1", workspace_id="")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["curriculum", " Curriculum ", "curriculum"] * 50,
+            primary_source="kml",
+            depth=0,
+        )
+        await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        # Normalized duplicates collapse to a single layer/query.
+        mock_vs.query.assert_awaited_once()
+
+    def test_normalize_layers_preserves_order_and_caps(self):
+        from src.core.retrieval.gateway import RetrievalGateway
+
+        layers = [
+            "Workspace",
+            "curriculum",
+            "workspace",
+            "",
+            " platform ",
+            "external",
+            "organization",
+            "personal",
+            "memory",
+        ]
+        assert RetrievalGateway._normalize_layers(layers) == [
+            "workspace",
+            "curriculum",
+            "platform",
+            "external",
+            "organization",
+            "personal",
+            "memory",
+        ]
+
     async def test_unknown_strategy_falls_back_to_vector_only(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
 
@@ -1130,7 +1257,45 @@ class TestRetrievalGatewayPlan:
 
 
 class TestRetrievalGatewayScoping:
-    async def test_legacy_chunk_without_ko_id_is_skipped(self, monkeypatch):
+    async def test_legacy_curriculum_chunk_is_hydrated_without_registry(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(
+            return_value={
+                "documents": ["legacy curriculum text"],
+                "metadatas": [{"chunk_index": 0, "layer": "", "title": "Legacy Cells"}],
+                "distances": [0.2],
+                "ids": ["legacy:chunk:0"],
+            }
+        )
+        mock_registry = AsyncMock()
+        mock_registry.get.side_effect = AssertionError("legacy chunks must not be hydrated")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(layers=["curriculum"], primary_source="kml", depth=1)
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        # Legacy curriculum chunks have no Knowledge Object; they are global
+        # curriculum content and must still be returned by the fallback.
+        assert [r.ko_id for r in results] == ["legacy:chunk:0"]
+        assert results[0].title == "Legacy Cells"
+        assert results[0].workspace_id is None
+        assert results[0].matches[0].text == "legacy curriculum text"
+        mock_vs.query.assert_awaited_once()
+        mock_registry.get.assert_not_awaited()
+
+    async def test_legacy_chunk_is_not_returned_for_workspace_layer(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
 
         from src.core.retrieval.gateway import RetrievalGateway
@@ -1149,19 +1314,18 @@ class TestRetrievalGatewayScoping:
             }
         )
         mock_registry = AsyncMock()
-        mock_registry.get.side_effect = AssertionError("legacy chunks must not be hydrated")
 
         gateway = RetrievalGateway(
             embedder=mock_embedder,
             vector_store=mock_vs,
             registry=mock_registry,
         )
-        plan = RoutingPlan(layers=["curriculum"], primary_source="kml", depth=1)
+        plan = RoutingPlan(layers=["workspace"], primary_source="kml", depth=1)
         results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
 
+        # Legacy chunks are global; a workspace-scoped query must not surface
+        # them even if the chunk metadata has an empty layer.
         assert results == []
-        mock_vs.query.assert_awaited_once()
-        mock_registry.get.assert_not_awaited()
 
     async def test_personal_layer_requires_user_scope(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock

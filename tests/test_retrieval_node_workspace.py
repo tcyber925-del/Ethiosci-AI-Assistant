@@ -52,6 +52,23 @@ class TestRetrievalNodeWorkspace:
         assert out.context
         adapter.search.assert_not_called()
 
+    async def test_only_sufficient_workspace_results_are_used(self):
+        adapter = MagicMock()
+        router = FakeRouter(
+            [
+                _kml_result("ko-strong", "strong workspace match", score=0.9),
+                _kml_result("ko-weak", "weak workspace match", score=0.4),
+            ]
+        )
+        node = RetrievalNode(adapter, retrieval_router=router)
+
+        state = AgentState(user_message="cells", workspace_id="ws-1")
+        out = await node(state)
+
+        # One strong hit must not drag weak chunks past the sufficiency gate.
+        assert [c["source_id"] for c in out.retrieved_chunks] == ["ko-strong"]
+        adapter.search.assert_not_called()
+
     async def test_weak_workspace_result_does_not_shortcut_curriculum(self):
         adapter = MagicMock()
         adapter.search = AsyncMock(return_value=[_adapter_result("cell division basics")])

@@ -88,10 +88,13 @@ class RetrievalNode:
         # strong match. Only workspace-owned results above the sufficiency
         # threshold may shortcut the normal grade/subject/quality pipeline; a
         # weak workspace match (or global fallback) must go through it.
-        workspace_results = [r for r in results if r.workspace_id == state.workspace_id]
+        workspace_results = [
+            r
+            for r in results
+            if r.workspace_id == state.workspace_id
+            and r.score >= WORKSPACE_SUFFICIENCY_THRESHOLD
+        ]
         if not workspace_results:
-            return False
-        if max(r.score for r in workspace_results) < WORKSPACE_SUFFICIENCY_THRESHOLD:
             return False
         converted = [kml_result_to_adapter(r) for r in workspace_results]
         self._set_chunks(state, converted)

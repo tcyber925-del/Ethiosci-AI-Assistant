@@ -21,7 +21,10 @@ logger = structlog.get_logger()
 
 _DEFAULT_LAYER = "curriculum"
 _WORKSPACE_LAYER = "workspace"
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
+# Unicode-aware word tokens: non-Latin queries (e.g. Amharic) must take part
+# in lexical fusion too, otherwise the hybrid score silently degrades to the
+# dense score for those languages.
+_TOKEN_RE = re.compile(r"[^\W_]+")
 
 # The seven KMAS layers (Platform, Curriculum, Organization, Workspace,
 # Personal, Memory, External) are a logical concept, not separate backends.
@@ -30,6 +33,10 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _SUPPORTED_LAYERS = frozenset(
     {"platform", "curriculum", "organization", "workspace", "personal", "memory", "external"}
 )
+# A plan can never consult more distinct layers than exist, so cap the
+# normalized list there. This bounds one request to a fixed number of vector
+# queries no matter how many (duplicate) ``layer`` params a caller sends.
+_MAX_PLAN_LAYERS = len(_SUPPORTED_LAYERS)
 # Layers whose content is global (not owned by a workspace). Legacy chunks
 # predate the layer metadata field, so they are treated as curriculum.
 _GLOBAL_LAYERS = frozenset({"platform", "curriculum", "external"})
@@ -104,7 +111,9 @@ class RetrievalGateway:
         plan: RoutingPlan,
         user_id: str | None = None,
     ) -> list[RetrievalResult]:
-        layers = plan.layers or ([_WORKSPACE_LAYER] if workspace_id else [_DEFAULT_LAYER])
+        layers = self._normalize_layers(plan.layers) or (
+            [_WORKSPACE_LAYER] if workspace_id else [_DEFAULT_LAYER]
+        )
         strategy = plan.strategy or "vector_only"
         if strategy not in _SUPPORTED_STRATEGIES:
             logger.warning("unsupported_retrieval_strategy", strategy=strategy)
@@ -184,6 +193,24 @@ class RetrievalGateway:
         # The sort is stable, so equal scores keep layer priority.
         merged = [collected[ko_id] for ko_id in order]
         return sorted(merged, key=lambda r: r.score, reverse=True)[:limit]
+
+    @staticmethod
+    def _normalize_layers(layers: list[str]) -> list[str]:
+        """Normalize, deduplicate (order-preserving) and cap plan layers.
+
+        The API accepts an arbitrary repeated ``layer`` query list. Without
+        this, hundreds of duplicate entries would each trigger a separate
+        embedding/vector query and a repeated warning for unsupported names.
+        """
+        normalized: list[str] = []
+        for layer in layers:
+            name = (layer or "").strip().lower()
+            if not name or name in normalized:
+                continue
+            normalized.append(name)
+            if len(normalized) >= _MAX_PLAN_LAYERS:
+                break
+        return normalized
 
     @staticmethod
     def _layer_filter(layer: str, workspace_id: str | None) -> dict | None:
@@ -283,14 +310,11 @@ class RetrievalGateway:
             except Exception:
                 logger.warning("reranker_failed_falling_back", query=q[:50])
 
+        chunk_ids = raw.get("ids") or []
         seen: dict[str, dict] = {}
         for i in range(len(raw["documents"])):
-            ko_id = raw["metadatas"][i].get("knowledge_object_id", "")
-            if not ko_id:
-                # Legacy curriculum chunks predate the Knowledge Object registry
-                # and carry no ko id. They cannot be hydrated or scoped, so skip
-                # them instead of passing "" to the registry (UUID("") raises).
-                continue
+            metadata = raw["metadatas"][i]
+            ko_id = metadata.get("knowledge_object_id", "")
             if rerank_scores is not None and i < len(rerank_scores):
                 rs = rerank_scores[i]
                 if rs > 0:
@@ -298,7 +322,37 @@ class RetrievalGateway:
                 else:
                     score = 0.4 * max(0.01, 1.0 - raw["distances"][i])
             else:
-                score = 1.0 - raw["distances"][i]
+                score = min(1.0, max(0.0, 1.0 - raw["distances"][i]))
+            if not ko_id:
+                # Legacy curriculum chunks predate the Knowledge Object
+                # registry. They cannot be hydrated through it (UUID("")
+                # raises), but they are still valid global curriculum content,
+                # so keep them when the request is a global/legacy one and
+                # synthesize the result from chunk metadata instead.
+                if not self._legacy_in_scope(scope, requested_layer, metadata):
+                    continue
+                legacy_id = (
+                    chunk_ids[i] if i < len(chunk_ids) else f"legacy-chunk-{i}"
+                )
+                entry = seen.setdefault(
+                    legacy_id,
+                    {
+                        "score": score,
+                        "chunks": [],
+                        "ko_id": legacy_id,
+                        "legacy": True,
+                        "metadata": metadata,
+                    },
+                )
+                entry["score"] = max(entry["score"], score)
+                entry["chunks"].append(
+                    TextMatch(
+                        text=raw["documents"][i],
+                        chunk_index=metadata.get("chunk_index", 0),
+                        score=score,
+                    )
+                )
+                continue
             if ko_id not in seen:
                 seen[ko_id] = {"score": score, "chunks": [], "ko_id": ko_id}
             else:
@@ -306,13 +360,28 @@ class RetrievalGateway:
             seen[ko_id]["chunks"].append(
                 TextMatch(
                     text=raw["documents"][i],
-                    chunk_index=raw["metadatas"][i].get("chunk_index", 0),
+                    chunk_index=metadata.get("chunk_index", 0),
                     score=score,
                 )
             )
 
         results: list[RetrievalResult] = []
         for entry in seen.values():
+            if entry.get("legacy"):
+                metadata = entry["metadata"]
+                results.append(
+                    RetrievalResult(
+                        ko_id=entry["ko_id"],
+                        title=metadata.get("title")
+                        or metadata.get("source")
+                        or "Curriculum material",
+                        content_type=metadata.get("content_type") or "text",
+                        score=entry["score"],
+                        matches=entry["chunks"][:3],
+                        workspace_id=None,
+                    )
+                )
+                continue
             try:
                 ko = await self._registry.get(entry["ko_id"])
             except ValueError:
@@ -352,6 +421,28 @@ class RetrievalGateway:
         if strategy == "hybrid":
             results = self._fuse_lexical(q, results)
         return results[:limit]
+
+    @staticmethod
+    def _legacy_in_scope(
+        scope: str,
+        requested_layer: str | None,
+        metadata: dict,
+    ) -> bool:
+        """Whether a chunk without a Knowledge Object may be returned.
+
+        Legacy chunks predate the registry and the ``layer`` metadata field;
+        they are global curriculum content. They must never appear in a
+        workspace- or owner-scoped query, and a chunk tagged as any
+        non-global layer (or owned by a workspace) is not legacy curriculum.
+        """
+        if scope not in (_SCOPE_GLOBAL, _SCOPE_ANY):
+            return False
+        if requested_layer is not None and requested_layer not in _GLOBAL_LAYERS:
+            return False
+        layer = metadata.get("layer", "") or ""
+        if layer and layer not in _GLOBAL_LAYERS:
+            return False
+        return not metadata.get("workspace_id")
 
     @staticmethod
     def _in_scope(
@@ -395,8 +486,12 @@ class RetrievalGateway:
             # Legacy objects without layer metadata stay compatible; anything
             # tagged with another layer is rejected.
             return not requested_layer or not ko_layer or ko_layer == requested_layer
-        # Unfiltered legacy query: still never expose another user's
-        # personal/memory objects.
+        # Unfiltered legacy query (no workspace supplied): nothing owned by a
+        # workspace may be returned, because membership is not known here and
+        # workspace/organization objects from other tenants would leak. Only
+        # globally owned content is safe; personal/memory stays owner-scoped.
+        if ko.workspace_id:
+            return False
         if ko_layer in _USER_LAYERS and ko.owner_id != owner_id:
             return False
         return True
@@ -412,6 +507,11 @@ class RetrievalGateway:
             text = " ".join([result.title, *(match.text for match in result.matches)])
             text_terms = set(_TOKEN_RE.findall(text.lower()))
             overlap = len(query_terms & text_terms) / len(query_terms)
-            score = round(0.7 * result.score + 0.3 * overlap, 6)
+            # Lexical overlap may only raise a score, never lower it: a perfect
+            # dense match with no shared tokens must stay at 1.0 so it still
+            # clears the sufficiency threshold. Clamp to the [0, 1] scale the
+            # threshold is defined on.
+            blended = 0.7 * result.score + 0.3 * overlap
+            score = round(min(1.0, max(result.score, blended)), 6)
             fused.append(result.model_copy(update={"score": score}))
         return sorted(fused, key=lambda r: r.score, reverse=True)
