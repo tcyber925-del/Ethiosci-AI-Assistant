@@ -35,6 +35,10 @@ class TestRetrievalModels:
     def test_routing_plan(self):
         p = RoutingPlan(layers=["workspace"], primary_source="kml", strategy="hybrid")
         assert p.primary_source == "kml"
+        # Depth defaults to "all layers" so a caller-supplied multi-layer plan
+        # is not silently truncated to its first layer.
+        assert p.depth == 0
+        assert p.threshold == pytest.approx(0.0)
 
     def test_text_match(self):
         m = TextMatch(text="cell biology", chunk_index=0, score=0.95)
@@ -584,7 +588,11 @@ class TestRetrievalGatewayPlan:
         mock_vs = MagicMock()
         mock_vs.query = AsyncMock(side_effect=query)
         mock_registry = AsyncMock()
-        mock_registry.get.side_effect = lambda ko_id: _knowledge_object(ko_id, title=ko_id)
+        mock_registry.get.side_effect = lambda ko_id: _knowledge_object(
+            ko_id,
+            title=ko_id,
+            workspace_id="ws-1" if ko_id == "ko-ws" else "",
+        )
 
         gateway = RetrievalGateway(
             embedder=mock_embedder,
@@ -599,10 +607,19 @@ class TestRetrievalGatewayPlan:
         )
         results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
 
-        # Workspace ownership is scoped from the registry after hydration, not
-        # from a chunk metadata key, so both layers query the vector store
-        # unscoped and the workspace result still comes first.
-        assert calls == [None, None]
+        # Workspace ownership is scoped from the registry after hydration, so
+        # the workspace layer queries unscoped. The curriculum fallback uses a
+        # distinct layer filter (curriculum or legacy empty) and keeps global
+        # curriculum content (workspace_id "").
+        assert calls == [
+            None,
+            {
+                "$or": [
+                    {"layer": {"$eq": "curriculum"}},
+                    {"layer": {"$eq": ""}},
+                ]
+            },
+        ]
         assert [r.ko_id for r in results] == ["ko-ws", "ko-cur"]
 
     async def test_plan_stops_when_threshold_met(self, monkeypatch):
@@ -693,13 +710,15 @@ class TestRetrievalGatewayPlan:
             registry=mock_registry,
         )
         plan = RoutingPlan(
-            layers=["workspace", "curriculum"],
+            layers=["personal", "memory"],
             primary_source="kml",
             strategy="vector_only",
             depth=2,
         )
         results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
 
+        # The same object surface from two layers is kept once, in the
+        # higher-priority layer's position.
         assert [r.ko_id for r in results] == ["ko-1"]
         assert mock_vs.query.await_count == 2
 
@@ -731,10 +750,16 @@ class TestRetrievalGatewayPlan:
         await gateway.search("cells", None, limit=5, plan=plan)
 
         # The workspace layer cannot be scoped without a workspace id, so it
-        # is skipped rather than returning every workspace's chunks.
+        # is skipped rather than returning every workspace's chunks. The
+        # curriculum fallback still runs with its own layer filter.
         mock_vs.query.assert_awaited_once()
         _, kwargs = mock_vs.query.call_args
-        assert "where" not in kwargs
+        assert kwargs["where"] == {
+            "$or": [
+                {"layer": {"$eq": "curriculum"}},
+                {"layer": {"$eq": ""}},
+            ]
+        }
 
     async def test_hybrid_strategy_favors_lexical_match(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
@@ -758,7 +783,9 @@ class TestRetrievalGatewayPlan:
         mock_vs = MagicMock()
         mock_vs.query = AsyncMock(return_value=raw)
         mock_registry = AsyncMock()
-        mock_registry.get.side_effect = lambda ko_id: _knowledge_object(ko_id, title=titles[ko_id])
+        mock_registry.get.side_effect = lambda ko_id: _knowledge_object(
+            ko_id, title=titles[ko_id], workspace_id=""
+        )
 
         gateway = RetrievalGateway(
             embedder=mock_embedder,
@@ -787,7 +814,7 @@ class TestRetrievalGatewayPlan:
         mock_vs = MagicMock()
         mock_vs.query = AsyncMock(return_value=_vector_payload())
         mock_registry = AsyncMock()
-        mock_registry.get.return_value = _knowledge_object("ko-1")
+        mock_registry.get.return_value = _knowledge_object("ko-1", workspace_id="")
 
         gateway = RetrievalGateway(
             embedder=mock_embedder,
@@ -805,6 +832,114 @@ class TestRetrievalGatewayPlan:
         assert len(results) == 1
         _, kwargs = mock_vs.query.call_args
         assert kwargs["n_results"] == 15
+
+    async def test_curriculum_fallback_excludes_workspace_owned_objects(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        raw = {
+            "documents": ["workspace notes", "global curriculum"],
+            "metadatas": [
+                {"knowledge_object_id": "ko-ws", "chunk_index": 0},
+                {"knowledge_object_id": "ko-global", "chunk_index": 0},
+            ],
+            "distances": [0.1, 0.2],
+            "ids": ["ko-ws:chunk:0", "ko-global:chunk:0"],
+        }
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=raw)
+        mock_registry = AsyncMock()
+        mock_registry.get.side_effect = lambda ko_id: _knowledge_object(
+            ko_id, workspace_id="ws-1" if ko_id == "ko-ws" else ""
+        )
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["curriculum"],
+            primary_source="kml",
+            strategy="vector_only",
+            depth=1,
+        )
+        results = await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        # Curriculum content is global; workspace-owned chunks must not leak
+        # into the fallback even when they come back from the shared store.
+        assert [r.ko_id for r in results] == ["ko-global"]
+
+    async def test_plan_embeds_query_once_for_all_layers(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["workspace", "personal", "curriculum"],
+            primary_source="kml",
+            strategy="vector_only",
+            depth=3,
+        )
+        await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        mock_embedder.embed_text.assert_awaited_once()
+        assert mock_vs.query.await_count == 3
+
+    async def test_unknown_layer_is_skipped(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+        from src.core.retrieval.models import RoutingPlan
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1", workspace_id="")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        plan = RoutingPlan(
+            layers=["not_a_layer", "curriculum"],
+            primary_source="kml",
+            strategy="vector_only",
+            depth=2,
+        )
+        await gateway.search("cells", "ws-1", limit=5, plan=plan)
+
+        mock_vs.query.assert_awaited_once()
+        _, kwargs = mock_vs.query.call_args
+        assert kwargs["where"] == {
+            "$or": [
+                {"layer": {"$eq": "curriculum"}},
+                {"layer": {"$eq": ""}},
+            ]
+        }
 
 
 class TestPGVectorStoreWhereTranslation:
@@ -897,6 +1032,91 @@ class TestPGVectorStoreWhereTranslation:
         assert "metadata->>'grade_level'" in sql
         assert params["layer"] == "workspace"
         assert params["grade_level"] == "9"
+
+    async def test_or_filter_translates_to_sql_or(self, monkeypatch):
+        from src.rag import pgvector_store
+
+        executed: list[tuple[str, dict]] = []
+
+        class FakeResult:
+            def fetchall(self):
+                return []
+
+        class FakeSession:
+            async def execute(self, statement, params):
+                executed.append((str(statement), params))
+                return FakeResult()
+
+        class FakeSessionContext:
+            async def __aenter__(self):
+                return FakeSession()
+
+            async def __aexit__(self, *exc_info):
+                return False
+
+        monkeypatch.setattr(
+            pgvector_store,
+            "async_session_factory",
+            lambda: lambda: FakeSessionContext(),
+        )
+        store = pgvector_store.PGVectorStore(collection_name="test")
+
+        await store.query(
+            [0.1, 0.2],
+            n_results=5,
+            where={
+                "$or": [
+                    {"layer": {"$eq": "curriculum"}},
+                    {"layer": {"$eq": ""}},
+                ]
+            },
+        )
+
+        sql, params = executed[0]
+        assert " OR " in sql
+        assert sql.count("metadata->>'layer'") == 2
+        assert "curriculum" in params.values()
+        assert "" in params.values()
+
+    async def test_add_documents_persists_layer_metadata(self, monkeypatch):
+        from src.rag import pgvector_store
+
+        added = []
+
+        class FakeSession:
+            def add(self, obj):
+                added.append(obj)
+
+            async def commit(self):
+                pass
+
+        class FakeSessionContext:
+            async def __aenter__(self):
+                return FakeSession()
+
+            async def __aexit__(self, *exc_info):
+                return False
+
+        monkeypatch.setattr(
+            pgvector_store,
+            "async_session_factory",
+            lambda: lambda: FakeSessionContext(),
+        )
+        store = pgvector_store.PGVectorStore(collection_name="test")
+
+        await store.add_documents(
+            texts=["workspace note", "legacy note"],
+            embeddings=[[0.1, 0.2], [0.3, 0.4]],
+            metadatas=[
+                {"knowledge_object_id": "", "chunk_index": 0, "layer": "workspace"},
+                {"knowledge_object_id": "", "chunk_index": 1},
+            ],
+            ids=["1", "2"],
+        )
+
+        # "layer" survives the metadata whitelist so layer filters can match;
+        # legacy chunks without it are stored as "".
+        assert [entry.embedding_metadata["layer"] for entry in added] == ["workspace", ""]
 
 
 class TestCitationFormatter:

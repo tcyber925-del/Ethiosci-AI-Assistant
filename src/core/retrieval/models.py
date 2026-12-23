@@ -60,5 +60,5 @@ class RoutingPlan(BaseModel):
     layers: list[str] = Field(default_factory=list)
     primary_source: str = "legacy"
     strategy: str = "vector_only"
-    depth: int = 1
+    depth: int = 0
     threshold: float = 0.0
