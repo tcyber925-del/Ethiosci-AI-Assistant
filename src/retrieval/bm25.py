@@ -4,9 +4,11 @@ Maintains a parallel BM25 index over the same text chunks stored in the
 pgvector-backed VectorStore. Persisted to disk via pickle for fast reload.
 """
 
+import asyncio
 import os
 import pickle
 import re
+import tempfile
 from typing import Optional
 
 import structlog
@@ -52,20 +54,37 @@ class BM25Index:
         self._corpus: list[list[str]] = []
         self._doc_ids: list[str] = []
         self._metadatas: list[dict] = []
+        # Fingerprint of the vector store this index was built from. Used to
+        # detect stale pickles after re-ingestion or deletion.
+        self._stamp: Optional[str] = None
+        # Serializes staleness checks, rebuilds and searches over this shared
+        # singleton; recreated per event loop (an asyncio.Lock binds to one).
+        self._rebuild_lock: Optional[asyncio.Lock] = None
+        self._rebuild_lock_loop = None
+
+    def rebuild_lock(self) -> asyncio.Lock:
+        """Process-wide lock for operations that mutate or read the index."""
+        loop = asyncio.get_running_loop()
+        if self._rebuild_lock is None or self._rebuild_lock_loop is not loop:
+            self._rebuild_lock = asyncio.Lock()
+            self._rebuild_lock_loop = loop
+        return self._rebuild_lock
 
     def build(
         self,
         documents: list[str],
         ids: list[str],
         metadatas: list[dict],
+        stamp: Optional[str] = None,
     ):
         """Build BM25 index from raw documents."""
         self._corpus = [_tokenize(doc) for doc in documents]
         self._doc_ids = ids
         self._metadatas = metadatas
         self._bm25 = BM25Okapi(self._corpus)
+        self._stamp = stamp
         self._save()
-        logger.info("bm25_index_built", num_docs=len(documents))
+        logger.info("bm25_index_built", num_docs=len(documents), stamp=stamp)
 
     def search(
         self,
@@ -104,7 +123,7 @@ class BM25Index:
                 continue
             candidates.append(
                 {
-                    "doc_id": self._doc_ids[i],
+                    "doc_id": self._doc_ids[i] if i < len(self._doc_ids) else "",
                     "score": float(score),
                     "metadata": meta,
                     "index": i,
@@ -144,17 +163,50 @@ class BM25Index:
     def corpus(self) -> list[list[str]]:
         return self._corpus
 
+    @property
+    def stamp(self) -> Optional[str]:
+        return self._stamp
+
+    def is_stale(self, stamp: Optional[str]) -> bool:
+        """True when the persisted/in-memory index was not built from ``stamp``."""
+        if stamp is None:
+            # A caller without a fingerprint must not be told the index is fresh.
+            return True
+        if self._bm25 is None:
+            try:
+                self._load()
+            except Exception:
+                # Missing/corrupt/partially-written pickle: rebuild, never serve it.
+                logger.warning("bm25_index_unreadable", path=self.persist_path)
+                return True
+        return self._stamp != stamp
+
     def _save(self):
-        os.makedirs(os.path.dirname(self.persist_path) or ".", exist_ok=True)
-        with open(self.persist_path, "wb") as f:
-            pickle.dump(
-                {
-                    "corpus": self._corpus,
-                    "doc_ids": self._doc_ids,
-                    "metadatas": self._metadatas,
-                },
-                f,
-            )
+        directory = os.path.dirname(self.persist_path) or "."
+        os.makedirs(directory, exist_ok=True)
+        # Unique temp file per writer: a fixed ".tmp" name races between the API,
+        # CLI and cron, and can publish a truncated pickle.
+        fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".bm25-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                pickle.dump(
+                    {
+                        "corpus": self._corpus,
+                        "doc_ids": self._doc_ids,
+                        "metadatas": self._metadatas,
+                        "stamp": self._stamp,
+                    },
+                    f,
+                )
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.persist_path)
+        except BaseException:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def _load(self):
         if not os.path.exists(self.persist_path):
@@ -165,8 +217,10 @@ class BM25Index:
         self._corpus = data["corpus"]
         self._doc_ids = data["doc_ids"]
         self._metadatas = data["metadatas"]
+        # Older pickles have no stamp, so they are treated as stale.
+        self._stamp = data.get("stamp")
         self._bm25 = BM25Okapi(self._corpus)
-        logger.info("bm25_index_loaded", num_docs=len(self._corpus))
+        logger.info("bm25_index_loaded", num_docs=len(self._corpus), stamp=self._stamp)
 
     def exists(self) -> bool:
         return os.path.exists(self.persist_path)
@@ -181,4 +235,5 @@ class BM25Index:
         self._corpus = []
         self._doc_ids = []
         self._metadatas = []
+        self._stamp = None
         logger.info("bm25_index_cleared")

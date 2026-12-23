@@ -41,6 +41,9 @@ class VectorStore:
     ) -> dict:
         return await self._pgvector.query(query_embedding, n_results, where)
 
+    async def fingerprint(self) -> str:
+        return await self._pgvector.fingerprint()
+
     async def delete_collection(self):
         return await self._pgvector.delete_collection()
 
