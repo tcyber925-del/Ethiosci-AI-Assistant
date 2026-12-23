@@ -1,4 +1,4 @@
-"""Index textbook diagram captions into ChromaDB for RAG retrieval.
+"""Index textbook diagram captions into the pgvector store for RAG retrieval.
 
 Usage:
     python scripts/index_diagrams.py                     # all grades
@@ -32,7 +32,7 @@ async def index_diagram_captions(
     adapter: VectorStoreAdapter | None = None,
     dry_run: bool = False,
 ) -> dict:
-    """Embed and upsert diagram captions into ChromaDB.
+    """Embed and upsert diagram captions into the pgvector store.
 
     Args:
         records: List of TextbookDiagram records to index.
@@ -115,7 +115,7 @@ async def main_async(grade: Optional[int] = None, dry_run: bool = False):
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Index textbook diagram captions into ChromaDB for RAG retrieval"
+        description="Index textbook diagram captions into the pgvector store for RAG retrieval"
     )
     parser.add_argument(
         "--grade", type=int, choices=range(7, 13),
@@ -123,7 +123,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--dry-run", action="store_true",
-        help="Log what would be indexed without writing to ChromaDB",
+        help="Log what would be indexed without writing to the vector store",
     )
     return parser
 

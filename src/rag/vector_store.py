@@ -18,11 +18,8 @@ class VectorStore:
 
     def _init_pgvector(self):
         from src.rag.pgvector_store import PGVectorStore
-        return PGVectorStore(collection_name=self.collection_name)
 
-    @property
-    def _use_pgvector(self) -> bool:
-        return True
+        return PGVectorStore(collection_name=self.collection_name)
 
     def _get_pg(self):
         return self._pgvector
