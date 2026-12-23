@@ -1,4 +1,5 @@
 import json
+import time
 import uuid
 from typing import Optional
 
@@ -10,6 +11,17 @@ from src.database.models import KnowledgeEmbedding
 from src.database.session import async_session_factory
 
 logger = structlog.get_logger()
+
+# The BM25 staleness check asks for the fingerprint on every hybrid search.
+# A short TTL keeps that from becoming a full-table aggregate per query while
+# bounding cross-process staleness after an ingest/delete elsewhere.
+_FINGERPRINT_TTL_SECONDS = 15.0
+_fingerprint_cache: tuple[float, str] | None = None
+
+
+def _invalidate_fingerprint_cache() -> None:
+    global _fingerprint_cache
+    _fingerprint_cache = None
 
 
 def _parse_metadata(raw) -> dict:
@@ -87,6 +99,7 @@ class PGVectorStore:
                 )
                 session.add(embedding)
             await session.commit()
+        _invalidate_fingerprint_cache()
         logger.info("vectors_added_pgvector", count=n)
 
     async def query(
@@ -169,8 +182,14 @@ class PGVectorStore:
         """Cheap signature of the stored chunks, used to detect stale BM25 indexes.
 
         A count alone misses "delete one grade, add another" re-ingestion, so
-        include the newest ``created_at`` as well.
+        include the newest ``created_at`` as well. Cached briefly: this runs on
+        every hybrid search and the aggregate has no index to lean on.
         """
+        global _fingerprint_cache
+        cached = _fingerprint_cache
+        now = time.monotonic()
+        if cached is not None and now - cached[0] < _FINGERPRINT_TTL_SECONDS:
+            return cached[1]
         factory = async_session_factory()
         async with factory() as session:
             result = await session.execute(
@@ -179,13 +198,16 @@ class PGVectorStore:
                 )
             )
             count, newest = result.one()
-        return f"pgvector:{count}:{newest}"
+        value = f"pgvector:{count}:{newest}"
+        _fingerprint_cache = (now, value)
+        return value
 
     async def delete_collection(self):
         factory = async_session_factory()
         async with factory() as session:
             await session.execute(sa_text("DELETE FROM knowledge_embeddings"))
             await session.commit()
+        _invalidate_fingerprint_cache()
         logger.info("pgvector_collection_cleared")
 
     async def delete_by_grade(self, grade_level: int) -> int:
@@ -196,6 +218,7 @@ class PGVectorStore:
                 {"grade": str(grade_level)},
             )
             await session.commit()
+        _invalidate_fingerprint_cache()
         logger.info("pgvector_grade_cleared", grade_level=grade_level, deleted=result.rowcount)
         return result.rowcount
 

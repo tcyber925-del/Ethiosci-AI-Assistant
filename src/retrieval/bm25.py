@@ -149,12 +149,18 @@ class BM25Index:
     def is_stale(self, stamp: Optional[str]) -> bool:
         """True when the persisted/in-memory index was not built from ``stamp``."""
         if self._bm25 is None:
-            self._load()
+            try:
+                self._load()
+            except Exception:
+                # Missing/corrupt/partially-written pickle: rebuild, never serve it.
+                logger.warning("bm25_index_unreadable", path=self.persist_path)
+                return True
         return self._stamp != stamp
 
     def _save(self):
         os.makedirs(os.path.dirname(self.persist_path) or ".", exist_ok=True)
-        with open(self.persist_path, "wb") as f:
+        tmp_path = f"{self.persist_path}.tmp"
+        with open(tmp_path, "wb") as f:
             pickle.dump(
                 {
                     "corpus": self._corpus,
@@ -164,6 +170,8 @@ class BM25Index:
                 },
                 f,
             )
+        # Atomic replace: a concurrent reader must never see a partial pickle.
+        os.replace(tmp_path, self.persist_path)
 
     def _load(self):
         if not os.path.exists(self.persist_path):

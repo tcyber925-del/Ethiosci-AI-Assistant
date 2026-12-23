@@ -199,8 +199,33 @@ class TestStampPersistence:
         assert fresh.stamp == "v1"
         assert fresh.is_stale("v1") is False
 
+    def test_corrupt_pickle_is_treated_as_stale(self, tmp_path):
+        path = tmp_path / "bm25.pkl"
+        path.write_bytes(b"not a pickle")
+        assert BM25Index(persist_path=str(path)).is_stale("v1") is True
+
 
 class TestHybridSearchDegradation:
+    async def test_fingerprint_failure_degrades_instead_of_aborting(self, tmp_index):
+        """A broken fingerprint query must not lose the dense results."""
+        pg = _pg_store()
+        pg.fingerprint.side_effect = RuntimeError("db down")
+        vector_store = MagicMock()
+        vector_store._use_pgvector = True
+        vector_store._get_pg.return_value = pg
+        vector_store.query = AsyncMock(
+            return_value={
+                "documents": ["dense doc"],
+                "metadatas": [{}],
+                "distances": [0.1],
+                "ids": ["d1"],
+            }
+        )
+
+        adapter = _make_adapter(vector_store, tmp_index)
+        results = await adapter.search("dna", n_results=3)
+
+        assert [r.content for r in results] == ["dense doc"]
     async def test_embedding_failure_falls_back_to_bm25(self, tmp_index):
         """A failing embedding provider must not abort retrieval when BM25 works."""
         collection = MagicMock()

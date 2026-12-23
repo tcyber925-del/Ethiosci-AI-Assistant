@@ -221,7 +221,13 @@ class VectorStoreAdapter:
         subject: Optional[str] = None,
     ) -> list[dict]:
         """BM25 search returning raw dicts for merging."""
-        stamp = await self._store_fingerprint()
+        try:
+            stamp = await self._store_fingerprint()
+        except Exception:
+            # A fingerprint failure must not take down hybrid search: the dense
+            # results are still usable, so degrade to "no BM25 results".
+            logger.exception("bm25_fingerprint_failed")
+            return []
         if not self.bm25_index.exists() or self.bm25_index.is_stale(stamp):
             try:
                 await self.build_bm25_index(stamp=stamp)
