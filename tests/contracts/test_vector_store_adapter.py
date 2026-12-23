@@ -36,10 +36,10 @@ def test_retrieval_filter_stores_fields():
     assert filt.language == "en"
 
 
-def test_retrieval_filter_to_chroma_where():
-    """to_chroma_where produces correct filter dict."""
+def test_retrieval_filter_to_metadata_filter():
+    """to_metadata_filter produces correct filter dict."""
     filt = RetrievalFilter(grade_level=8, topic="Cell Biology")
-    where = filt.to_chroma_where()
+    where = filt.to_metadata_filter()
     assert where == {
         "$and": [
             {"grade_level": {"$eq": 8}},
@@ -49,9 +49,9 @@ def test_retrieval_filter_to_chroma_where():
 
 
 def test_retrieval_filter_empty_returns_none():
-    """Empty filter returns None for chroma where."""
+    """Empty filter returns None."""
     filt = RetrievalFilter()
-    assert filt.to_chroma_where() is None
+    assert filt.to_metadata_filter() is None
 
 
 def test_vector_store_adapter_has_search_method():

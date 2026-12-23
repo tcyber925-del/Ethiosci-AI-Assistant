@@ -4,7 +4,7 @@ EthioSci — Curriculum Ingestion Script (PyMuPDF + OCR)
 Scans data/textbooks/ for PDF files organized by grade,
 extracts text with PyMuPDF (best quality for Ethiopian curriculum PDFs),
 chunks using HybridChunker for token-aware RAG-optimized chunks,
-embeds them, and stores in ChromaDB for retrieval.
+embeds them, and stores them in the pgvector-backed VectorStore for retrieval.
 
 Usage:
     python scripts/ingest_curriculum.py                               # Ingest all files with PyMuPDF

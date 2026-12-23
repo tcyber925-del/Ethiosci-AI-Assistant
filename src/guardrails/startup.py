@@ -5,6 +5,7 @@ import structlog
 
 from src.config import settings
 from src.retrieval.bm25 import DEFAULT_INDEX_PATH
+from src.retrieval.reranker import log_reranker_backend
 
 logger = structlog.get_logger()
 
@@ -50,6 +51,9 @@ async def run_startup_checks() -> list[str]:
         logger.info("bm25_index_not_found_will_build_lazy")
     else:
         logger.info("bm25_index_exists_skipping_build")
+
+    # Report the reranker that can actually run, not just the config flag.
+    log_reranker_backend()
 
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:

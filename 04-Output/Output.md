@@ -69,7 +69,7 @@
 - `llm/router.py` — `ModelRouter` (backward-compat wrapper over `ProviderManager`)
 - `api/models.py` — Model management endpoints (`/models/*`)
 - `rag/embedder.py` — Local + Ollama embedding (dual backend)
-- `rag/vector_store.py` — ChromaDB operations (PersistentClient)
+- `rag/vector_store.py` — pgvector-backed vector store (delegates to `PGVectorStore`)
 - `rag/retriever.py` — Curriculum-aligned retrieval with filters
 - `retrieval/adapter.py` — VectorStoreAdapter (dense + BM25 + rerank merge)
 - `retrieval/bm25.py` — BM25Okapi sparse index with pickle persistence
@@ -112,7 +112,7 @@
 - `Dockerfile` — Python app container (python:3.12-slim, tesseract-ocr, torch CPU)
 - `Dockerfile.dashboard` — Next.js container (node:20-alpine)
 - `scripts/init-db.sql` — pgvector extension
-- `scripts/ingest_curriculum.py` — PDF → ChromaDB + BM25 ingestion (Docling/OCR, CLI: --clear, --stats, --query)
+- `scripts/ingest_curriculum.py` — PDF → pgvector + BM25 ingestion (Docling/OCR, CLI: --clear, --stats, --query)
 
 ### Tests
 - `tests/test_llm.py` — `LLMProvider` ABC, `OllamaProvider`, `ModelRegistry`, `ProviderManager` (10 tests)
@@ -124,5 +124,5 @@
 
 ### Data
 - `data/textbooks/` — Ethiopian curriculum PDFs (Grades 9-12)
-- `data/vectors_new/` — ChromaDB persist directory + BM25 index (1,165 chunks)
+- `data/vectors_new/` — legacy vector persist directory + BM25 index (1,165 chunks)
 - `data/evaluation/gold_set.json` — Ragas gold QA dataset (7 items)
