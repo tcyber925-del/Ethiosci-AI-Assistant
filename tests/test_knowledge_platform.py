@@ -1473,6 +1473,58 @@ class TestPipeline:
         assert metas[5]["topic"] == "dna structure"
         assert metas[6]["topic"] == "dna structure"
 
+    async def test_section_change_resets_running_subtopic_and_topic(self, pipeline, tmp_path):
+        ws_id = "00000000-0000-0000-0000-000000000001"
+        owner_id = "00000000-0000-0000-0000-000000000002"
+
+        ko, _ = await pipeline._registry.register(
+            NewKnowledgeObject(
+                workspace_id=ws_id,
+                owner_id=owner_id,
+                title="doc.pdf",
+                content_type="application/pdf",
+                metadata={"grade_level": 10},
+            )
+        )
+
+        file_path = tmp_path / "doc.pdf"
+        file_path.write_bytes(b"PDF not actually parsed; extraction is mocked")
+
+        page_text = "\n\n".join(
+            [
+                "Unit 3: Biochemical Molecules",
+                "3.1 Carbohydrates",
+                "3.1.1 Monosaccharides",
+                "Glucose monomers.",
+                "3.2 Lipids",
+                "Fatty acids.",
+                "3.3 The chemistry of lipids",
+                "More content.",
+            ]
+        )
+        with patch(
+            "src.core.pipeline.service.extract_pdf_pages",
+            return_value=[{"text": page_text, "pdf_page": 1}],
+        ):
+            result = await pipeline.run(ko.id, file_path)
+
+        assert result.success is True
+        metas = pipeline._vector_store.add_documents.call_args.args[2]
+        assert len(metas) == 8
+        # The subtopic belongs to section 3.1 only.
+        assert metas[2]["subtopic"] == "3.1.1 Monosaccharides"
+        assert metas[3]["subtopic"] == "3.1.1 Monosaccharides"
+        # A new section heading clears the previous section's subtopic and
+        # topic instead of leaking them into 3.2.
+        assert metas[4]["subtopic"] == ""
+        assert metas[5]["subtopic"] == ""
+        assert metas[4]["topic"] == "lipids"
+        assert metas[5]["topic"] == "lipids"
+        # Even when the new heading is rejected as prose, the topic falls back
+        # to the unit rather than staying pinned to the old section.
+        assert metas[6]["topic"] == "biochemical molecules"
+        assert metas[7]["topic"] == "biochemical molecules"
+
     async def test_non_pdf_chunks_no_page_number(self, pipeline, tmp_path):
         ws_id = "00000000-0000-0000-0000-000000000001"
         owner_id = "00000000-0000-0000-0000-000000000002"

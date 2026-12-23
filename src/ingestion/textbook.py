@@ -179,7 +179,7 @@ _TOPIC_PATTERNS = (
 
 _TOPIC_MAX_WORDS = 10
 _TOPIC_PREFIX_RE = re.compile(
-    r"^\s*(?:\d+(?:\.\d+)*\.?\s+|(?:topic|lesson|unit|chapter|section)\s+\d+\s*[:.\-]\s*)",
+    r"^\s*(?:\d+(?:\.\d+)*\.?\s+|(?:topic|lesson|unit|chapter|section)\s+\d+(?:[:.\-]|\s)+)",
     re.IGNORECASE,
 )
 

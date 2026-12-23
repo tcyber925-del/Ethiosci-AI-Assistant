@@ -8,8 +8,12 @@ match used by the vector store is at least comparing the same shape.
 
 import re
 
+# Keep in sync with ``_TOPIC_PREFIX_RE`` in ``src/ingestion/textbook.py``: the
+# prefix accepted by ``extract_topic`` must be exactly the prefix stripped here,
+# otherwise a heading like ``"Topic 2 Cell Structure"`` is extracted raw but not
+# normalized, and exact-match topic filters miss it.
 _PREFIX_RE = re.compile(
-    r"^\s*(?:\d+(?:\.\d+)*\.?\s+|(?:topic|lesson|unit|chapter|section)\s+\d+\s*[:.\-]\s*)",
+    r"^\s*(?:\d+(?:\.\d+)*\.?\s+|(?:topic|lesson|unit|chapter|section)\s+\d+(?:[:.\-]|\s)+)",
     re.IGNORECASE,
 )
 

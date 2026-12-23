@@ -5,6 +5,9 @@ with conceptual labels such as ``"Carbohydrates"``. Both must collapse to the
 same canonical value, and the backfill helper must canonicalize old metadata.
 """
 
+import pytest
+
+from src.ingestion.textbook import extract_topic
 from src.rag.topic import normalize_metadata_topic, normalize_topic
 
 
@@ -31,6 +34,29 @@ class TestNormalizeTopic:
         assert normalize_topic("Biochemical Molecules") == normalize_topic(
             "Unit 3: Biochemical Molecules"
         )
+
+
+class TestExtractAndNormalizeAgree:
+    """A heading ``extract_topic`` accepts must normalize to its plain label.
+
+    Regression: separator-less prefixes such as ``"Topic 2 Cell Structure"``
+    were extracted but not stripped by ``normalize_topic``.
+    """
+
+    @pytest.mark.parametrize(
+        ("heading", "expected"),
+        [
+            ("Topic 2 Cell Structure", "cell structure"),
+            ("Lesson 4 Genetics", "genetics"),
+            ("Topic 2: Cell Structure", "cell structure"),
+            ("Lesson 4. Genetics", "genetics"),
+            ("3.1 Carbohydrates", "carbohydrates"),
+        ],
+    )
+    def test_extract_then_normalize_matches_plain_label(self, heading, expected):
+        extracted = extract_topic(heading)
+        assert extracted
+        assert normalize_topic(extracted) == expected
 
 
 class TestNormalizeMetadataTopic:

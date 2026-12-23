@@ -238,6 +238,13 @@ class PipelineOrchestrator:
                 current_topic = ""
             unit = found_unit or current_unit
             sec, sub = extract_section_subtopic(text)
+            if sec:
+                # A new section heading starts a new scope: the previous
+                # section's subtopic and topic must not leak into it. Clearing
+                # the topic lets it be re-derived from the new heading, or fall
+                # back to the unit when the heading is rejected as prose.
+                current_subtopic = ""
+                current_topic = ""
             section = c.get("section") or sec or current_section
             subtopic = c.get("subtopic") or sub or current_subtopic
             topic = c.get("topic") or extract_topic(text) or current_topic

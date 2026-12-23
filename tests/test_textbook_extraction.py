@@ -107,6 +107,24 @@ class TestExtractTopic:
         assert derive_topic_from_unit("") == ""
 
 
+class TestLegacyIngestScriptDelegates:
+    """The legacy ingest scripts must share the guarded textbook helpers."""
+
+    def test_legacy_extract_topic_uses_guarded_textbook_impl(self):
+        from scripts.ingest_curriculum import _extract_topic
+
+        prose = "2.5 ATP molecules are produced in the mitochondria"
+        assert _extract_topic(prose) == extract_topic(prose) == ""
+        heading = "Topic 2 Cell Structure"
+        assert _extract_topic(heading) == extract_topic(heading)
+
+    def test_legacy_derive_topic_from_unit_uses_textbook_impl(self):
+        from scripts.ingest_curriculum import _derive_topic_from_unit
+
+        unit = "Unit 3: Biochemical Molecules"
+        assert _derive_topic_from_unit(unit) == derive_topic_from_unit(unit)
+
+
 class TestExtractPdfPages:
     def test_extract_pdf_pages_1_based_and_skips_empty(self, monkeypatch):
         fake_reader = MagicMock()

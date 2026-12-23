@@ -24,6 +24,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from src.config import settings
+from src.ingestion.textbook import derive_topic_from_unit, extract_topic
 from src.rag.embedder import Embedder
 from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
@@ -389,24 +390,23 @@ def _roman_to_int(s: str) -> int:
 
 
 def _derive_topic_from_unit(unit_str: str) -> str:
-    """Extract topic from unit string, e.g. 'Unit 3: Biochemical Molecules' -> 'Biochemical Molecules'."""
-    if ":" in unit_str:
-        return unit_str.split(":", 1)[1].strip()
-    return unit_str
+    """Extract topic from unit string, e.g. 'Unit 3: Biochemical Molecules' -> 'Biochemical Molecules'.
+
+    Delegates to ``src.ingestion.textbook`` so the legacy ingest scripts and the
+    production pipeline derive unit topics identically.
+    """
+    return derive_topic_from_unit(unit_str)
 
 
 def _extract_topic(text: str) -> str:
-    """Extract topic/section heading from text."""
-    patterns = [
-        r"(?:^|\n)\s*(\d+\.\d+\s+[A-Z][^\n]{3,80})",
-        r"(?:^|\n)\s*(Topic\s+\d+[:.\s]+[A-Z][^\n]{3,80})",
-        r"(?:^|\n)\s*(Lesson\s+\d+[:.\s]+[A-Z][^\n]{3,80})",
-    ]
-    for pattern in patterns:
-        match = re.search(pattern, text)
-        if match:
-            return match.group(1).strip()
-    return ""
+    """Extract topic/section heading from text.
+
+    Delegates to ``src.ingestion.textbook.extract_topic`` so the legacy ingest
+    scripts (and ``embed_grade10``/``reingest_all``, which reuse this chunker)
+    apply the same heading guard as the production pipeline instead of storing
+    prose like ``"2.5 ATP molecules are produced..."`` as a topic.
+    """
+    return extract_topic(text)
 
 
 _SECTION_RE = re.compile(r"(?:^|\n)\s*(\d+\.\d+)(?!\.\d)\s+([A-Z][^\n]{3,80})")
