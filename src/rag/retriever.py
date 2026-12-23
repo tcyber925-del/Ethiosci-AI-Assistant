@@ -41,6 +41,7 @@ class Retriever:
             query_embedding=query_embedding,
             n_results=n_results,
             where=where_clause,
+            query_model=self.embedder.model_name,
         )
 
         retrieved = []
@@ -68,6 +69,7 @@ class Retriever:
                 query_embedding=query_embedding,
                 n_results=n_results,
                 where=no_topic_where,
+                query_model=self.embedder.model_name,
             )
             retrieved = []
             for i in range(len(results["documents"])):

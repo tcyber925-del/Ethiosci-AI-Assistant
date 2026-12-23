@@ -162,6 +162,7 @@ class VectorStoreAdapter:
             query_embedding=query_embedding,
             n_results=n_results,
             where=where,
+            query_model=self.embedder.model_name,
         )
 
         retrieved = []
@@ -192,6 +193,7 @@ class VectorStoreAdapter:
             query_embedding=query_embedding,
             n_results=n_results,
             where=where,
+            query_model=self.embedder.model_name,
         )
 
         retrieved = []
