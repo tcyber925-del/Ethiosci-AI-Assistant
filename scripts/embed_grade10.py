@@ -14,6 +14,7 @@ sys.path.insert(0, "/app")
 os.environ["PYTHONUNBUFFERED"] = "1"
 
 import scripts.ingest_curriculum as ic
+from src.rag.topic import normalize_topic
 
 OCR_JSON = "/tmp/grade10_ocr.json"
 GRADE = 10
@@ -119,7 +120,9 @@ async def main():
             "unit": chunk.get("unit", "") or "",
             "section": chunk.get("section", "") or "",
             "subtopic": chunk.get("subtopic", "") or "",
-            "topic": chunk.get("topic", "") or ic._derive_topic_from_unit(chunk.get("unit", "")),
+            "topic": normalize_topic(
+                chunk.get("topic", "") or ic._derive_topic_from_unit(chunk.get("unit", ""))
+            ),
             "heading": chunk.get("heading", "") or chunk["text"][:80],
             "page_number": chunk.get("page_number", 0) or 0,
             "chunk_index": i,

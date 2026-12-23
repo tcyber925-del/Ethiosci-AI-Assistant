@@ -12,6 +12,7 @@ import structlog
 
 from src.rag.embedder import Embedder
 from src.rag.embedding_space import EmbeddingDimensionMismatchError
+from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
 from src.retrieval.bm25 import BM25Index, get_bm25_index
 from src.retrieval.reranker import Reranker
@@ -38,7 +39,7 @@ class RetrievalFilter:
         subject: Optional[str] = None,
     ):
         self.grade_level = grade_level
-        self.topic = topic
+        self.topic = normalize_topic(topic) or None
         self.unit = unit
         self.source_type = source_type
         self.language = language
@@ -110,6 +111,7 @@ class VectorStoreAdapter:
         grade_level = filter_obj.grade_level if filter_obj else None
         source_type = filter_obj.source_type if filter_obj else None
         subject = filter_obj.subject if filter_obj else None
+        topic = filter_obj.topic if filter_obj else None
 
         fetch_k = max(n_results * 2, 10)
 
@@ -133,7 +135,7 @@ class VectorStoreAdapter:
                 )
 
         bm25_results = await self._bm25_search_raw(
-            query, fetch_k, grade_level, source_type, subject
+            query, fetch_k, grade_level, source_type, subject, topic
         )
 
         merged = self._merge_results(dense_results, bm25_results)
@@ -223,6 +225,7 @@ class VectorStoreAdapter:
         grade_level: Optional[int] = None,
         source_type: Optional[str] = None,
         subject: Optional[str] = None,
+        topic: Optional[str] = None,
     ) -> list[dict]:
         """BM25 search returning raw dicts for merging."""
         try:
@@ -258,6 +261,7 @@ class VectorStoreAdapter:
                     grade_level,
                     source_type,
                     subject,
+                    topic,
                 )
             except Exception:
                 logger.exception("bm25_search_failed")

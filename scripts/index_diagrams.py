@@ -15,6 +15,7 @@ import structlog
 from sqlalchemy import select
 
 from src.database.models import TextbookDiagram
+from src.rag.topic import normalize_topic
 from src.retrieval.adapter import VectorStoreAdapter
 
 structlog.configure(
@@ -63,7 +64,7 @@ async def index_diagram_captions(
                 "source_type": "textbook_diagram",
                 "grade_level": record.grade_level,
                 "unit": record.unit or "",
-                "topic": record.topic or "",
+                "topic": normalize_topic(record.topic or ""),
                 "figure_number": record.figure_number,
                 "image_path": record.image_path,
             })
