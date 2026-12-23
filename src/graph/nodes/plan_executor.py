@@ -16,6 +16,7 @@ from src.graph.nodes.query_rewriter import QueryRewriterNode
 from src.graph.nodes.search_fanout import SearchFanoutNode
 from src.graph.state import AgentState
 from src.llm.router import ModelRouter
+from src.rag.embedding_space import EmbeddingDimensionMismatchError
 from src.retrieval.adapter import VectorStoreAdapter
 
 logger = structlog.get_logger(__name__)
@@ -133,6 +134,9 @@ class PlanExecutor:
         # SearchFanoutNode reads from state.query_groups
         try:
             await self.search_fanout(state)
+        except EmbeddingDimensionMismatchError:
+            # Configuration error: propagate so the API can answer with 409.
+            raise
         except Exception as e:
             logger.warning("subtask_retrieval_failed: %s", str(e))
         finally:

@@ -207,6 +207,39 @@ class TestSearchFanoutNode:
         assert result.status == "pending"
 
     @pytest.mark.asyncio
+    async def test_node_propagates_embedding_dimension_mismatch(self):
+        """A configuration mismatch must not degrade to empty retrieval."""
+        from src.rag.embedding_space import EmbeddingDimensionMismatchError
+
+        mock_adapter = MagicMock()
+        mock_adapter.search = AsyncMock(
+            side_effect=EmbeddingDimensionMismatchError("query is 384, index is 2048")
+        )
+
+        node = SearchFanoutNode(mock_adapter)
+        state = AgentState(
+            user_message="test",
+            query_groups={"curriculum": ["mitosis"]},
+            rewritten_queries=["mitosis"],
+        )
+
+        with pytest.raises(EmbeddingDimensionMismatchError):
+            await node(state)
+
+    @pytest.mark.asyncio
+    async def test_safe_search_propagates_embedding_dimension_mismatch(self):
+        from src.rag.embedding_space import EmbeddingDimensionMismatchError
+
+        mock_adapter = MagicMock()
+        mock_adapter.search = AsyncMock(
+            side_effect=EmbeddingDimensionMismatchError("query is 384, index is 2048")
+        )
+        node = SearchFanoutNode(mock_adapter)
+
+        with pytest.raises(EmbeddingDimensionMismatchError):
+            await node._safe_search("curriculum", "mitosis")
+
+    @pytest.mark.asyncio
     async def test_search_memory_returns_results(self):
         """Memory retriever should return ConversationTurn data."""
         from unittest.mock import AsyncMock, MagicMock
@@ -752,3 +785,38 @@ class TestHallucinationNode:
         )
         result = await node(state)
         assert result.hallucination_rate == 0.0
+
+
+class TestPlanExecutorErrorPropagation:
+    """Embedding-space errors must escape the plan executor's broad handler."""
+
+    @pytest.mark.asyncio
+    async def test_subtask_propagates_embedding_dimension_mismatch(self):
+        from src.graph.nodes.plan_executor import PlanExecutor
+        from src.rag.embedding_space import EmbeddingDimensionMismatchError
+
+        executor = PlanExecutor(MagicMock())
+        executor.query_rewriter = AsyncMock()
+        executor.search_fanout = AsyncMock(
+            side_effect=EmbeddingDimensionMismatchError("query is 384, index is 2048")
+        )
+        state = AgentState(user_message="original question")
+
+        with pytest.raises(EmbeddingDimensionMismatchError):
+            await executor._execute_subtask(state, {"objective": "mitosis"}, 0)
+
+        # The user message is restored before the error escapes.
+        assert state.user_message == "original question"
+
+    @pytest.mark.asyncio
+    async def test_subtask_still_swallows_other_errors(self):
+        from src.graph.nodes.plan_executor import PlanExecutor
+
+        executor = PlanExecutor(MagicMock())
+        executor.query_rewriter = AsyncMock()
+        executor.search_fanout = AsyncMock(side_effect=RuntimeError("db down"))
+        state = AgentState(user_message="original question")
+
+        await executor._execute_subtask(state, {"objective": "mitosis"}, 0)
+
+        assert state.user_message == "original question"

@@ -17,6 +17,7 @@ from src.core.learning_intelligence.recommendation.services.service import (
     RecommendationService,
 )
 from src.graph.state import AgentState
+from src.rag.embedding_space import EmbeddingDimensionMismatchError
 from src.retrieval.adapter import RetrievalFilter, RetrievalResult, VectorStoreAdapter
 
 logger = structlog.get_logger(__name__)
@@ -60,6 +61,9 @@ class SearchFanoutNode:
                     }
                 )
             return chunks
+        except EmbeddingDimensionMismatchError:
+            # Actionable configuration error: never hide it as an empty result.
+            raise
         except Exception as e:
             logger.warning("curriculum_search_failed: %s", str(e))
             return []
@@ -282,6 +286,10 @@ class SearchFanoutNode:
                 logger.warning("unknown_source: %s", source)
                 result = []
             return source, result
+        except EmbeddingDimensionMismatchError:
+            # An embedding-space mismatch is a configuration error the user
+            # must fix; never degrade it to an empty retrieval result.
+            raise
         except Exception as e:
             logger.warning("search_failed source=%s error=%s", source, str(e))
             return source, []
@@ -308,6 +316,12 @@ class SearchFanoutNode:
                 )
 
         raw_results = await asyncio.gather(*search_coros, return_exceptions=True)
+
+        # gather(return_exceptions=True) would otherwise discard the mismatch
+        # and let the pipeline answer from empty retrieval.
+        for raw in raw_results:
+            if isinstance(raw, EmbeddingDimensionMismatchError):
+                raise raw
 
         # Merge results
         all_chunks: list[dict] = []

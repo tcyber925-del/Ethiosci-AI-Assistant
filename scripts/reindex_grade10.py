@@ -98,7 +98,9 @@ async def main():
     embedder = Embedder()
     embeddings = await embedder.embed_batch(texts)
     ids = [f"g10_{SOURCE_FILE}_{i}" for i in range(len(texts))]
-    await store.add_documents(texts, embeddings, metadatas, ids)
+    await store.add_documents(
+        texts, embeddings, metadatas, ids, embedding_model=embedder.model_name
+    )
 
     covered = sum(1 for m in metadatas if m["page_number"] > 0)
     print(f"Stored {len(texts)} chunks; page_number>0 on {covered}/{len(metadatas)}")
