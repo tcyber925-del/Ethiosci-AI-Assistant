@@ -10,6 +10,7 @@ from typing import Optional
 import structlog
 
 from src.rag.embedder import Embedder
+from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
 from src.retrieval.bm25 import BM25Index, get_bm25_index
 from src.retrieval.reranker import Reranker
@@ -36,7 +37,7 @@ class RetrievalFilter:
         subject: Optional[str] = None,
     ):
         self.grade_level = grade_level
-        self.topic = topic
+        self.topic = normalize_topic(topic) or None
         self.unit = unit
         self.source_type = source_type
         self.language = language

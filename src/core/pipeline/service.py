@@ -25,6 +25,7 @@ from src.ingestion.textbook import (
     extract_topic,
     extract_unit,
 )
+from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
 
 if TYPE_CHECKING:
@@ -216,17 +217,28 @@ class PipelineOrchestrator:
 
         ko_meta = await self._load_ko_metadata(ko_id)
 
+        # Chunks arrive in document order. A heading only appears in the chunk
+        # that contains it, so carry the running unit/section/topic forward to
+        # the following body chunks (the legacy ingest script does the same
+        # with its current_unit/current_section state).
+        current_unit = ""
+        current_section = ""
+        current_subtopic = ""
+        current_topic = ""
         for c in chunks:
-            if not c.get("unit"):
-                c["unit"] = extract_unit(c["text"])
-            if not c.get("heading"):
-                c["heading"] = extract_heading(c["text"])
-            if not c.get("section") or not c.get("subtopic"):
-                sec, sub = extract_section_subtopic(c["text"])
-                c["section"] = c.get("section") or sec
-                c["subtopic"] = c.get("subtopic") or sub
-            if not c.get("topic"):
-                c["topic"] = extract_topic(c["text"])
+            text = c["text"]
+            unit = c.get("unit") or extract_unit(text) or current_unit
+            sec, sub = extract_section_subtopic(text)
+            section = c.get("section") or sec or current_section
+            subtopic = c.get("subtopic") or sub or current_subtopic
+            topic = c.get("topic") or extract_topic(text) or current_topic
+            c["unit"] = unit
+            c["heading"] = c.get("heading") or extract_heading(text)
+            c["section"] = section
+            c["subtopic"] = subtopic
+            c["topic"] = topic
+            current_unit, current_section = unit, section
+            current_subtopic, current_topic = subtopic, topic
 
         metadatas = []
         for i, c in enumerate(chunks):
@@ -238,7 +250,9 @@ class PipelineOrchestrator:
                     "heading": c.get("heading", ""),
                     # KO-level topic wins; otherwise fall back to the chunk's
                     # section heading, then to the unit name.
-                    "topic": ko_meta.get("topic") or c.get("topic") or derive_topic_from_unit(unit),
+                    "topic": normalize_topic(
+                        ko_meta.get("topic") or c.get("topic") or derive_topic_from_unit(unit)
+                    ),
                     "subject": ko_meta.get("subject") or c.get("subject", ""),
                     "grade_level": ko_meta.get("grade_level") or c.get("grade_level", 0),
                     "unit": unit,

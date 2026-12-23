@@ -1356,7 +1356,11 @@ class TestPipeline:
 
         assert result.success is True
         metas = pipeline._vector_store.add_documents.call_args.args[2]
-        assert any(m["topic"] == "3.1 Carbohydrates" for m in metas)
+        # The heading appears in one chunk only; every content chunk must carry
+        # the running topic, otherwise topic-filtered retrieval returns just the
+        # heading chunk.
+        assert metas
+        assert all(m["topic"] == "carbohydrates" for m in metas)
 
     async def test_chunks_fall_back_to_unit_for_topic(self, pipeline, tmp_path):
         ws_id = "00000000-0000-0000-0000-000000000001"
@@ -1385,7 +1389,7 @@ class TestPipeline:
 
         assert result.success is True
         metas = pipeline._vector_store.add_documents.call_args.args[2]
-        assert any(m["topic"] == "Biochemical Molecules" for m in metas)
+        assert any(m["topic"] == "biochemical molecules" for m in metas)
 
     async def test_ko_topic_overrides_chunk_topic(self, pipeline, tmp_path):
         ws_id = "00000000-0000-0000-0000-000000000001"
@@ -1418,7 +1422,7 @@ class TestPipeline:
         assert result.success is True
         metas = pipeline._vector_store.add_documents.call_args.args[2]
         assert metas
-        assert all(m["topic"] == "Cells" for m in metas)
+        assert all(m["topic"] == "cells" for m in metas)
 
     async def test_non_pdf_chunks_no_page_number(self, pipeline, tmp_path):
         ws_id = "00000000-0000-0000-0000-000000000001"

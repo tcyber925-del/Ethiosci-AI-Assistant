@@ -59,7 +59,7 @@ async def test_retrieve_keeps_topic_filter_when_it_matches(monkeypatch):
     assert where == {
         "$and": [
             {"grade_level": {"$eq": 10}},
-            {"topic": {"$eq": "Cell Biology"}},
+            {"topic": {"$eq": "cell biology"}},
         ]
     }
     logger.warning.assert_not_called()
@@ -92,7 +92,38 @@ async def test_retrieve_falls_back_and_logs_when_topic_matches_nothing(monkeypat
     assert retriever.vector_store.query.call_args.kwargs["where"] == {"grade_level": {"$eq": 10}}
     logger.warning.assert_called_once()
     assert logger.warning.call_args.args[0] == "topic_filter_excluded_all"
-    assert logger.warning.call_args.kwargs["topic"] == "Topic Not In Corpus"
+    assert logger.warning.call_args.kwargs["topic"] == "topic not in corpus"
+
+
+@pytest.mark.asyncio
+async def test_topic_fallback_preserves_subject_filter(monkeypatch):
+    retriever = Retriever()
+    retriever.embedder = AsyncMock()
+    retriever.embedder.embed_text.return_value = [0.1] * 384
+    retriever.vector_store = AsyncMock()
+    retriever.vector_store.query.side_effect = [
+        {"documents": [], "metadatas": [], "distances": [], "ids": []},
+        {
+            "documents": ["Biology content"],
+            "metadatas": [{"grade_level": 10}],
+            "distances": [0.2],
+            "ids": ["1"],
+        },
+    ]
+    monkeypatch.setattr(retriever_module, "logger", MagicMock())
+
+    await retriever.retrieve(
+        "What is a cell?", grade_level=10, topic="Missing", subject="Biology"
+    )
+
+    where = retriever.vector_store.query.call_args.kwargs["where"]
+    # Only the topic predicate is dropped; subject must survive the fallback.
+    assert where == {
+        "$and": [
+            {"grade_level": {"$eq": 10}},
+            {"subject": {"$eq": "biology"}},
+        ]
+    }
 
 
 @pytest.mark.asyncio

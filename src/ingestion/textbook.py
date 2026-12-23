@@ -177,16 +177,45 @@ _TOPIC_PATTERNS = (
 )
 
 
+_TOPIC_MAX_WORDS = 10
+_TOPIC_PREFIX_RE = re.compile(
+    r"^\s*(?:\d+(?:\.\d+)*\.?\s+|(?:topic|lesson|unit|chapter|section)\s+\d+\s*[:.\-]\s*)",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_heading(candidate: str) -> bool:
+    """Reject prose that merely starts with a decimal number.
+
+    ``extract_topic`` mirrors a legacy regex that happily matches body text
+    such as ``"2.5 ATP molecules are produced..."`` or ``"1.0 M NaCl..."``.
+    A real heading is short, title-like, and not a sentence.
+    """
+    text = candidate.strip()
+    if not text:
+        return False
+    core = _TOPIC_PREFIX_RE.sub("", text)
+    if core.endswith((".", "!", "?")) or ". " in core:
+        return False
+    words = re.findall(r"[A-Za-z][A-Za-z'-]+", core)
+    if not words or len(words) > _TOPIC_MAX_WORDS:
+        return False
+    capitalized = sum(1 for w in words if w[0].isupper())
+    return capitalized / len(words) >= 0.5
+
+
 def extract_topic(text: str) -> str:
     """Extract a topic label from a section/topic/lesson heading in ``text``.
 
     Mirrors the legacy ingestion script so re-ingested chunks carry the same
-    ``topic`` metadata that topic-filtered retrieval expects.
+    ``topic`` metadata that topic-filtered retrieval expects, but only accepts
+    heading-like lines (see ``_looks_like_heading``).
     """
     for pattern in _TOPIC_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            return match.group(1).strip()
+        for match in pattern.finditer(text):
+            candidate = match.group(1).strip()
+            if _looks_like_heading(candidate):
+                return candidate
     return ""
 
 

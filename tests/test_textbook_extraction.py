@@ -92,6 +92,11 @@ class TestExtractTopic:
     def test_extract_topic_empty_when_no_heading(self):
         assert extract_topic("just some body text") == ""
 
+    def test_extract_topic_ignores_prose_starting_with_a_number(self):
+        # Legacy regex would match these body lines; they are not headings.
+        assert extract_topic("2.5 ATP molecules are produced in the mitochondria") == ""
+        assert extract_topic("1.0 M NaCl solution was prepared in the lab") == ""
+
     def test_derive_topic_from_unit(self):
         assert derive_topic_from_unit("Unit 3: Biochemical Molecules") == "Biochemical Molecules"
 
