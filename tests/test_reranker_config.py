@@ -12,6 +12,7 @@ class TestRerankerConfig:
 
         monkeypatch.setattr(settings, "enable_reranker", False)
         monkeypatch.setattr(reranker, "_cross_encoder_model", None)
+        monkeypatch.setattr(reranker, "_cross_encoder_failed", False)
         called = []
 
         fake_st = types.ModuleType("sentence_transformers")
@@ -26,6 +27,7 @@ class TestRerankerConfig:
 
         monkeypatch.setattr(settings, "enable_reranker", True)
         monkeypatch.setattr(reranker, "_cross_encoder_model", None)
+        monkeypatch.setattr(reranker, "_cross_encoder_failed", False)
 
         fake_st = types.ModuleType("sentence_transformers")
         fake = object()
@@ -125,7 +127,7 @@ class TestRerankerBackendLogging:
             assert reranker._get_or_create_cross_encoder() is None
 
         event = next(e for e in logs if e["event"] == "reranker_cross_encoder_unavailable")
-        assert event["fallback"] == "jina"
+        assert event["gateway_backend"] == "jina"
 
     def test_failed_load_is_not_retried(self, monkeypatch):
         from src.retrieval import reranker

@@ -83,6 +83,13 @@ def log_reranker_backend() -> str:
     return backend
 
 
+def reset_cross_encoder_cache() -> None:
+    """Drop the cached model and negative result (tests, or after config changes)."""
+    global _cross_encoder_model, _cross_encoder_failed
+    _cross_encoder_model = None
+    _cross_encoder_failed = False
+
+
 def _get_or_create_cross_encoder(model_name: str = DEFAULT_RERANKER_MODEL):
     global _cross_encoder_model, _cross_encoder_failed
     if not settings.enable_reranker:
@@ -94,7 +101,7 @@ def _get_or_create_cross_encoder(model_name: str = DEFAULT_RERANKER_MODEL):
             logger.warning(
                 "reranker_cross_encoder_unavailable",
                 reason="sentence_transformers is not installed",
-                fallback=BACKEND_JINA if settings.jina_api_key else BACKEND_NONE,
+                gateway_backend=gateway_reranker_backend(),
             )
             return None
         try:
@@ -111,7 +118,7 @@ def _get_or_create_cross_encoder(model_name: str = DEFAULT_RERANKER_MODEL):
             logger.warning(
                 "reranker_cross_encoder_unavailable",
                 reason="sentence_transformers import failed",
-                fallback=BACKEND_JINA if settings.jina_api_key else BACKEND_NONE,
+                gateway_backend=gateway_reranker_backend(),
             )
         except Exception as e:
             _cross_encoder_failed = True
