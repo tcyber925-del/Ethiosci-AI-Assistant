@@ -52,7 +52,10 @@ class Settings(BaseSettings):
     vector_store_path: str = "./data/vectors_new"
     collection_name: str = "ethiosci_curriculum"
     store_backend: str = "pgvector"  # always pgvector
-    enable_reranker: bool = True  # cross-encoder reranker; disable on memory-limited hosts
+    # Master switch for reranking. Defaults off because the deployed image omits
+    # sentence-transformers/torch (512 MB host budget); enable only when a backend
+    # is available (local dependency, or JINA_API_KEY for the hosted path).
+    enable_reranker: bool = False
 
     # File storage for workspace uploads (LocalFileStorage on disk by default).
     # "s3" uses the S3-compatible adapter (MinIO/AWS) via httpx + SigV4.

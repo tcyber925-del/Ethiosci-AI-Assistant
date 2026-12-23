@@ -38,6 +38,14 @@ def _translate_where(where: dict, params: dict) -> str:
             raise ValueError(f"Unsupported metadata key: {key!r}")
         value = condition["$eq"]
         param = key if key not in params else f"{key}_{len(params)}"
+        if key == "subject":
+            # Legacy chunks lack the subject field - they are all biology.
+            clauses.append(
+                "COALESCE(NULLIF(knowledge_embeddings.metadata->>'subject', ''), "
+                f"'biology') = :{param}"
+            )
+            params[param] = str(value)
+            continue
         if key == "workspace_id":
             # Ownership lives on the Knowledge Object, not the chunk metadata.
             # The KML gateway uses this pseudo-key to keep the vector query
@@ -101,10 +109,10 @@ def _parse_metadata(raw) -> dict:
 
 
 class PGVectorStore:
-    """PostgreSQL pgvector-backed vector store.
+    """PostgreSQL pgvector-backed vector store for curriculum retrieval.
 
-    Implements the same interface as ChromaDB VectorStore so it can be
-    swapped transparently. Uses cosine distance (<=>) for similarity search.
+    This is the sole vector backend behind ``VectorStore`` and
+    ``VectorStoreAdapter``. Uses cosine distance (<=>) for similarity search.
     """
 
     def __init__(self, collection_name: str = None):
@@ -255,6 +263,3 @@ class PGVectorStore:
         except RuntimeError:
             pass
         return asyncio.run(self.count_async())
-
-    def _get_collection(self):
-        return None

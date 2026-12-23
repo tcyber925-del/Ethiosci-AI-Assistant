@@ -54,7 +54,7 @@ Dynamic multi-provider AI system: `LLMProvider` ABC, `ProviderManager` fallback 
 - OpenAI-compatible providers (LM Studio, vLLM)
 - PostgreSQL 16 with pgvector for data storage
 - Redis 7 for caching and background jobs
-- ChromaDB + BM25 for hybrid vector retrieval
+- pgvector + BM25 for hybrid vector retrieval
 - Telegram Bot API
 
 ## Timeline

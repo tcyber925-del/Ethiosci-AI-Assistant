@@ -65,12 +65,12 @@ class TestRetrievalFilterSubject:
     def test_subject_included_in_where(self):
         f = RetrievalFilter(grade_level=10, subject="Chemistry")
         assert f.subject == "chemistry"
-        where = f.to_chroma_where()
+        where = f.to_metadata_filter()
         assert {"subject": {"$eq": "chemistry"}} in where["$and"]
 
     def test_none_subject_omitted_from_where(self):
         f = RetrievalFilter(grade_level=10)
-        where = f.to_chroma_where()
+        where = f.to_metadata_filter()
         assert "subject" not in str(where)
 
 
@@ -78,17 +78,17 @@ class TestBM25SubjectFilter:
     def _index_with(self, metadatas, tmp_path):
         idx = BM25Index(persist_path=str(tmp_path / "bm25_test.pkl"))
         idx.build(
-            documents=["photosynthesis converts light energy",
-                       "stoichiometry balances chemical equations"],
+            documents=[
+                "photosynthesis converts light energy",
+                "stoichiometry balances chemical equations",
+            ],
             ids=["doc1", "doc2"],
             metadatas=metadatas,
         )
         return idx
 
     def test_subject_filter_matches_tagged_docs(self, tmp_path):
-        idx = self._index_with(
-            [{"subject": "biology"}, {"subject": "chemistry"}], tmp_path
-        )
+        idx = self._index_with([{"subject": "biology"}, {"subject": "chemistry"}], tmp_path)
         results = idx.search("energy equations", n_results=5, subject="chemistry")
         assert [r["doc_id"] for r in results] == ["doc2"]
 

@@ -47,7 +47,6 @@ class TestLazyBm25Build:
             "ids": ["1", "2"],
         }
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = pg
 
         adapter = _make_adapter(vector_store, tmp_index)
@@ -57,28 +56,8 @@ class TestLazyBm25Build:
         assert tmp_index.exists()
         pg.get_all.assert_awaited_once()
 
-    async def test_chroma_build_awaits_collection_get_in_running_loop(self, tmp_index):
-        collection = MagicMock()
-        collection.count.return_value = 0
-        collection.get.return_value = {
-            "documents": ["mitochondria produce energy"],
-            "metadatas": [{"grade_level": 11}],
-            "ids": ["c1"],
-        }
-        vector_store = MagicMock()
-        vector_store._use_pgvector = False
-        vector_store._get_collection.return_value = collection
-
-        adapter = _make_adapter(vector_store, tmp_index)
-        results = await adapter._bm25_search_raw("mitochondria", n_results=5)
-
-        assert results, "BM25 search should return results after lazy build"
-        assert tmp_index.exists()
-        collection.get.assert_called_once()
-
     async def test_build_failure_degrades_to_empty(self, tmp_index):
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
 
         adapter = _make_adapter(vector_store, tmp_index)
         adapter.build_bm25_index = AsyncMock(side_effect=RuntimeError("boom"))
@@ -90,7 +69,6 @@ class TestLazyBm25Build:
 
     async def test_skips_rebuild_when_index_exists(self, tmp_index):
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = AsyncMock()
 
         adapter = _make_adapter(vector_store, tmp_index)
@@ -110,7 +88,6 @@ class TestHybridSearchDegradation:
     async def test_embedding_failure_falls_back_to_bm25(self, tmp_index):
         """A failing embedding provider must not abort retrieval when BM25 works."""
         vector_store = MagicMock()
-        vector_store._use_pgvector = False
         vector_store.query = AsyncMock()
 
         adapter = _make_adapter(vector_store, tmp_index)
@@ -133,7 +110,6 @@ class TestHybridSearchDegradation:
 
     async def test_dense_failure_is_not_retried_within_request(self, tmp_index):
         vector_store = MagicMock()
-        vector_store._use_pgvector = False
         vector_store.query = AsyncMock()
 
         adapter = _make_adapter(vector_store, tmp_index)
@@ -156,7 +132,6 @@ class TestHybridSearchDegradation:
             "ids": ["1", "2"],
         }
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = pg
         vector_store.query = AsyncMock(
             return_value={"documents": [], "metadatas": [], "distances": [], "ids": []}

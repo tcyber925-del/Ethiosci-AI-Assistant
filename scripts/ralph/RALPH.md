@@ -80,7 +80,7 @@ This is an Obsidian PARA vault. The project codebase is at `1-Projects/p000-Acti
 Key architecture:
 - LangGraph pipeline: Orchestrator → (Retrieve | SkipRetrieval) → Tutor → Safety → (finalize | revise→Tutor)
 - ModelRouter (`src/llm/router.py`) for Ollama-first routing with fallback providers
-- VectorStoreAdapter (`src/retrieval/adapter.py`) - ChromaDB wrapper
+- VectorStoreAdapter (`src/retrieval/adapter.py`) - pgvector + BM25 hybrid retrieval wrapper
 - FastAPI server at `python -m src.main` on :8000
 - Telegram bot at `python -m src.telegram.bot`
 
