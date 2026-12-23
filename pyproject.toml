@@ -7,9 +7,6 @@ dependencies = ["edge-tts", "httpx", "structlog>=24.4.0"]
 
 [project.optional-dependencies]
 dev = ["ruff", "pytest>=8", "pytest-asyncio", "mypy", "pytest-timeout"]
-# Optional RAG evaluation stack. Without it `src.evaluation.ragas_test` falls
-# back to heuristic scoring; the deterministic retrieval gate needs neither.
-eval = ["datasets>=2.14", "ragas>=0.2"]
 
 [project.scripts]
 ethiosci = "src.main:run"

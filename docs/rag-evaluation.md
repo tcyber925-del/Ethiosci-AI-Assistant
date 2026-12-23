@@ -91,11 +91,12 @@ snapshot and refresh the baseline as part of the ingestion change.
 ## Ragas and the heuristic fallback
 
 `src/evaluation/ragas_test.py` measures faithfulness, answer relevancy, context
-recall and context precision. `ragas` and `datasets` are an optional `eval`
-extra:
+recall and context precision. `ragas` and `datasets` are optional, undeclared
+dependencies installed on demand; without them the harness falls back to
+heuristic scoring and reports that path.
 
 ```bash
-uv pip install -e ".[eval]"      # or: pip install ragas datasets
+uv pip install ragas datasets     # optional, not a declared dependency
 python -m src.evaluation.ragas_test
 ```
 

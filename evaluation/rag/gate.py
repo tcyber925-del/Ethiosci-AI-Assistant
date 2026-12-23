@@ -117,11 +117,11 @@ def evaluate_retrieval(
 
     index = _build_index(chunks)
     cases: list[dict[str, Any]] = []
-    # Search a wider pool and break score ties by source id: BM25 produces many
-    # equal scores, and the raw order would otherwise depend on corpus row order.
-    pool_size = max(top_k * 4, 20)
+    # Score the whole corpus, then break score ties by source id. Truncating
+    # inside BM25Index first would leave tie membership dependent on corpus row
+    # order, which is exactly the nondeterminism this gate must not have.
     for case in dataset["cases"]:
-        results = index.search(case["query"], n_results=pool_size)
+        results = index.search(case["query"], n_results=len(chunks))
         ranked = [
             result["doc_id"] for result in sorted(results, key=lambda r: (-r["score"], r["doc_id"]))
         ][:top_k]
@@ -178,6 +178,21 @@ def compare_to_baseline(
         )
 
     baseline_cases = baseline.get("cases", {})
+    current_ids = {case["id"] for case in report["cases"]}
+    # A case deleted from the dataset must not silently vanish from the gate.
+    for removed in sorted(set(baseline_cases) - current_ids):
+        regressions.append(f"{removed}: case was removed since the baseline")
+
+    if baseline.get("k") is not None and baseline["k"] != report["k"]:
+        regressions.append(
+            f"k changed from {baseline['k']} to {report['k']}; recall and MRR are not comparable"
+        )
+    if baseline.get("retrieval_path") and baseline["retrieval_path"] != report["retrieval_path"]:
+        regressions.append(
+            f"retrieval path changed from {baseline['retrieval_path']} "
+            f"to {report['retrieval_path']}"
+        )
+
     for case in report["cases"]:
         baseline_case = baseline_cases.get(case["id"])
         if baseline_case is None:
@@ -186,6 +201,12 @@ def compare_to_baseline(
             regressions.append(
                 f"{case['id']}: recall@{report['k']} dropped from "
                 f"{baseline_case['recall_at_k']:.3f} to {case['recall_at_k']:.3f}"
+            )
+        elif case["reciprocal_rank"] + 1e-9 < baseline_case.get("reciprocal_rank", 0.0):
+            # The aggregate MRR tolerance can hide one case's rank dropping.
+            regressions.append(
+                f"{case['id']}: reciprocal rank dropped from "
+                f"{baseline_case['reciprocal_rank']:.3f} to {case['reciprocal_rank']:.3f}"
             )
     return regressions
 

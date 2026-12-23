@@ -80,16 +80,77 @@ def test_compare_to_baseline_detects_recall_regression():
 
 
 def test_compare_to_baseline_detects_mrr_regression():
-    baseline = {"metrics": {"recall_at_k": 1.0, "mrr": 0.9}, "cases": {"q": {"recall_at_k": 1.0}}}
+    baseline = {
+        "k": 5,
+        "retrieval_path": "bm25",
+        "metrics": {"recall_at_k": 1.0, "mrr": 0.9},
+        "cases": {"q": {"recall_at_k": 1.0, "reciprocal_rank": 0.9}},
+    }
     report = {
         "k": 5,
+        "retrieval_path": "bm25",
         "metrics": {"recall_at_k": 1.0, "mrr": 0.5},
-        "cases": [{"id": "q", "recall_at_k": 1.0}],
+        "cases": [{"id": "q", "recall_at_k": 1.0, "reciprocal_rank": 0.5}],
     }
 
     regressions = compare_to_baseline(report, baseline)
 
     assert any("MRR" in regression for regression in regressions)
+    assert any("reciprocal rank" in regression for regression in regressions)
+
+
+def test_removed_case_is_a_regression():
+    baseline = {
+        "metrics": {"recall_at_k": 1.0, "mrr": 1.0},
+        "cases": {"q": {"recall_at_k": 1.0, "reciprocal_rank": 1.0}},
+    }
+    report = {
+        "k": 5,
+        "metrics": {"recall_at_k": 1.0, "mrr": 1.0},
+        "cases": [],
+    }
+
+    regressions = compare_to_baseline(report, baseline)
+
+    assert any("q: case was removed" in regression for regression in regressions)
+
+
+def test_k_or_path_change_is_a_regression():
+    baseline = {
+        "k": 5,
+        "retrieval_path": "bm25",
+        "metrics": {"recall_at_k": 1.0, "mrr": 1.0},
+        "cases": {"q": {"recall_at_k": 1.0, "reciprocal_rank": 1.0}},
+    }
+    report = {
+        "k": 10,
+        "retrieval_path": "dense",
+        "metrics": {"recall_at_k": 1.0, "mrr": 1.0},
+        "cases": [{"id": "q", "recall_at_k": 1.0, "reciprocal_rank": 1.0}],
+    }
+
+    regressions = compare_to_baseline(report, baseline)
+
+    assert any("k changed" in regression for regression in regressions)
+    assert any("retrieval path changed" in regression for regression in regressions)
+
+
+def test_per_case_rank_drop_is_not_masked_by_aggregate_tolerance():
+    # Aggregate MRR is within 0.05, but one case fell from rank 1 to rank 5.
+    baseline = {
+        "k": 5,
+        "metrics": {"recall_at_k": 1.0, "mrr": 0.8},
+        "cases": {"q": {"recall_at_k": 1.0, "reciprocal_rank": 1.0}},
+    }
+    report = {
+        "k": 5,
+        "metrics": {"recall_at_k": 1.0, "mrr": 0.79},
+        "cases": [{"id": "q", "recall_at_k": 1.0, "reciprocal_rank": 0.2}],
+    }
+
+    regressions = compare_to_baseline(report, baseline)
+
+    assert any("q: reciprocal rank dropped" in regression for regression in regressions)
 
 
 def test_unknown_expected_source_id_fails(dataset, corpus):
