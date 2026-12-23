@@ -1,4 +1,5 @@
 # src/llm/router.py
+import contextvars
 import re
 import time
 from collections.abc import AsyncGenerator
@@ -60,8 +61,31 @@ class ModelRouter:
     def __init__(self, preferred_model: str | None = None):
         self._manager = ProviderManager()
         self._registry = ModelRegistry()
+        # Models that produced the latest embedding call, one entry per
+        # returned vector. OpenRouter can silently fall back to Ollama, and
+        # callers must label stored vectors with what really ran, not what was
+        # configured. This is context-local rather than an instance attribute:
+        # several requests share one router, and asyncio tasks (e.g. the
+        # concurrent searches in SearchFanoutNode) each get an isolated copy,
+        # so one request can never read another request's model identity.
+        self._embedding_models_var: contextvars.ContextVar[tuple[str, ...]] = (
+            contextvars.ContextVar(f"embedding_models_{id(self)}", default=())
+        )
         if preferred_model:
             self._manager.set_active_model(preferred_model)
+
+    @property
+    def last_embedding_models(self) -> list[str]:
+        """Models used by the latest embedding call in this context."""
+        return list(self._embedding_models_var.get())
+
+    @property
+    def last_embedding_model(self) -> str | None:
+        models = self._embedding_models_var.get()
+        return models[-1] if models else None
+
+    def _record_embedding_models(self, models: list[str]) -> None:
+        self._embedding_models_var.set(tuple(models))
 
     @property
     def manager(self) -> ProviderManager:
@@ -218,31 +242,50 @@ class ModelRouter:
         health = await self._manager.check_health()
         return health.get("ollama", {}).get("healthy", False)
 
-    async def generate_embedding(self, text: str) -> list[float]:
+    async def _embed_with_ollama(self, text: str) -> list[float]:
+        client = OllamaClient()
+        try:
+            return await client.generate_embedding(text)
+        finally:
+            await client.close()
+
+    async def generate_embedding(self, text: str, ollama_only: bool = False) -> list[float]:
         from src.llm.providers.openrouter import OpenRouterProvider
 
-        provider = OpenRouterProvider()
-        try:
-            return await provider.generate_embedding(text)
-        except Exception:
-            logger.warning("openrouter_embed_failed, falling back to Ollama", exc_info=True)
-            client = OllamaClient()
+        if not ollama_only:
+            provider = OpenRouterProvider()
             try:
-                return await client.generate_embedding(text)
-            finally:
-                await client.close()
+                embedding = await provider.generate_embedding(text)
+                self._record_embedding_models([settings.openrouter_embed_model])
+                return embedding
+            except Exception:
+                logger.warning(
+                    "openrouter_embed_failed, falling back to Ollama", exc_info=True
+                )
+        # Explicit Ollama requests skip OpenRouter entirely: trying it first
+        # could mix two models in one batch when the provider flips.
+        embedding = await self._embed_with_ollama(text)
+        self._record_embedding_models([settings.ollama_embed_model])
+        return embedding
 
     async def generate_embeddings(self, texts: list[str]) -> list[list[float]]:
         from src.llm.providers.openrouter import OpenRouterProvider
 
         provider = OpenRouterProvider()
         try:
-            return await provider.generate_embeddings(list(texts))
+            embeddings = await provider.generate_embeddings(list(texts))
+            self._record_embedding_models([settings.openrouter_embed_model] * len(embeddings))
+            return embeddings
         except Exception:
             logger.warning("openrouter_embed_batch_failed, falling back to Ollama", exc_info=True)
             results = []
+            models: list[str] = []
             for text in texts:
                 results.append(await self.generate_embedding(text))
+                # generate_embedding records the model it actually used; keep
+                # every one so a mixed batch is detectable by the caller.
+                models.append(self.last_embedding_model or settings.ollama_embed_model)
+            self._record_embedding_models(models)
             return results
 
     async def close(self):

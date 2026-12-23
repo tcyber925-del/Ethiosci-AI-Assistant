@@ -30,16 +30,25 @@ class VectorStore:
         embeddings: list[list[float]],
         metadatas: list[dict],
         ids: list[str],
+        embedding_model: str | None = None,
     ):
-        return await self._pgvector.add_documents(texts, embeddings, metadatas, ids)
+        return await self._pgvector.add_documents(
+            texts, embeddings, metadatas, ids, embedding_model=embedding_model
+        )
 
     async def query(
         self,
         query_embedding: list[float],
         n_results: int = 5,
         where: Optional[dict] = None,
+        query_model: str | None = None,
     ) -> dict:
-        return await self._pgvector.query(query_embedding, n_results, where)
+        return await self._pgvector.query(
+            query_embedding, n_results, where, query_model=query_model
+        )
+
+    async def embedding_dimension(self) -> int:
+        return await self._pgvector.embedding_dimension()
 
     async def fingerprint(self) -> str:
         return await self._pgvector.fingerprint()

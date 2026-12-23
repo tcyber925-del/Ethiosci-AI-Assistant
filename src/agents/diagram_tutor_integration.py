@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.agents.diagram import DiagramAgent
 from src.database.models import TextbookDiagram
 from src.llm.router import ModelRouter
+from src.rag.embedding_space import EmbeddingDimensionMismatchError
 
 logger = structlog.get_logger()
 
@@ -237,6 +238,10 @@ async def generate_tutor_diagram(
             difficulty="beginner",
             grade=grade_level or 10,
         )
+    except EmbeddingDimensionMismatchError:
+        # Configuration error: a diagram lookup must not mask an
+        # embedding-space mismatch as "no diagram".
+        raise
     except Exception as e:
         logger.warning("tutor_diagram_generate_failed", error=str(e))
         return {}

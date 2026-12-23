@@ -247,3 +247,147 @@ async def test_handle_chat_request_uses_conversation_service():
         assert result.status == "approved"
         assert result.xp_awarded == 5
         mock_service.process.assert_awaited_once()
+
+
+def _context_stub():
+    return {
+        "mem_session": None,
+        "socratic_state_rec": None,
+        "conversation_messages": [],
+        "memory_context": "",
+        "learner_profile_block": "",
+    }
+
+
+@pytest.mark.asyncio
+async def test_conversation_service_propagates_embedding_mismatch():
+    import src.core.conversation.service as conv_service_module
+    from src.rag.embedding_space import EmbeddingDimensionMismatchError
+
+    with patch.object(
+        conv_service_module, "run_graph", new_callable=AsyncMock
+    ) as mock_run_graph:
+        mock_run_graph.side_effect = EmbeddingDimensionMismatchError("dimension mismatch")
+        service = conv_service_module.ConversationService()
+        service._resolve_language = AsyncMock(
+            return_value=conv_service_module.LanguageEnum.EN
+        )
+        service._build_context = AsyncMock(return_value=_context_stub())
+        mock_session = AsyncMock(spec=AsyncSession)
+
+        req = ConversationRequest(
+            user_id=TEST_UUID,
+            conversation_id="conv-1",
+            session_id="session-1",
+            transcript="Test question",
+        )
+
+        # Re-raised so the app-level handler can answer with the structured 409.
+        with pytest.raises(EmbeddingDimensionMismatchError):
+            await service.process(req, mock_session)
+        mock_session.rollback.assert_not_awaited()
+
+
+def test_stream_error_chunk_maps_embedding_mismatch():
+    import src.core.conversation.service as conv_service_module
+    from src.rag.embedding_space import EmbeddingDimensionMismatchError
+
+    chunk = conv_service_module._stream_error_chunk(
+        EmbeddingDimensionMismatchError("dimension mismatch")
+    )
+
+    assert chunk.done is True
+    assert chunk.error == "dimension mismatch"
+    assert chunk.metadata["error_code"] == "embedding_space_mismatch"
+    assert chunk.metadata["status_code"] == 409
+
+
+@pytest.mark.asyncio
+async def test_process_reraises_diagram_embedding_mismatch():
+    import src.core.conversation.service as conv_service_module
+    from src.rag.embedding_space import EmbeddingDimensionMismatchError
+
+    with (
+        patch.object(conv_service_module, "run_graph", new_callable=AsyncMock) as mock_run_graph,
+        patch.object(
+            conv_service_module.output_guardrails,
+            "check",
+            return_value=MagicMock(blocked=False, redacted_text=None),
+        ),
+        patch(
+            "src.agents.diagram_tutor_integration.generate_tutor_diagram",
+            new_callable=AsyncMock,
+        ) as mock_diagram,
+    ):
+        mock_result = AsyncMock()
+        mock_result.answer = "Test answer"
+        mock_result.model_used = "test-model"
+        mock_result.confidence = 0.9
+        mock_result.sources = []
+        mock_result.status = "approved"
+        mock_result.requires_teacher_review = False
+        mock_result.session_id = ""
+        mock_result.socratic_mode = False
+        mock_result.socratic_stage = ""
+        mock_result.socratic_focus = ""
+        mock_result.socratic_understanding = ""
+        mock_result.socratic_next_question = ""
+        mock_result.hint_level = 0
+        mock_result.reveal_answer = False
+        mock_result.misconception_detected = False
+        mock_result.misconception_correction = ""
+        mock_run_graph.return_value = mock_result
+        mock_diagram.side_effect = EmbeddingDimensionMismatchError("dimension mismatch")
+
+        service = conv_service_module.ConversationService()
+        service._resolve_language = AsyncMock(return_value=conv_service_module.LanguageEnum.EN)
+        service._build_context = AsyncMock(return_value=_context_stub())
+        service._persist_history = AsyncMock(return_value={})
+        mock_session = AsyncMock(spec=AsyncSession)
+
+        req = ConversationRequest(
+            user_id=TEST_UUID,
+            conversation_id="conv-1",
+            session_id="session-1",
+            transcript="Test question",
+            metadata={"topic": "cells", "grade_level": 10, "generate_diagram": True},
+        )
+
+        # A diagram-only mismatch must surface (409), not become "no diagram".
+        with pytest.raises(EmbeddingDimensionMismatchError):
+            await service.process(req, mock_session)
+        mock_diagram.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_process_stream_emits_structured_embedding_mismatch():
+    import json
+
+    import src.core.conversation.service as conv_service_module
+    from src.rag.embedding_space import EmbeddingDimensionMismatchError
+
+    async def _failing_run_graph(*args, **kwargs):
+        kwargs["token_queue"].put_nowait(None)
+        raise EmbeddingDimensionMismatchError("dimension mismatch")
+
+    with patch.object(conv_service_module, "run_graph", new=_failing_run_graph):
+        service = conv_service_module.ConversationService()
+        service._resolve_language = AsyncMock(
+            return_value=conv_service_module.LanguageEnum.EN
+        )
+        service._build_context = AsyncMock(return_value=_context_stub())
+        mock_session = AsyncMock(spec=AsyncSession)
+
+        req = ConversationRequest(
+            user_id=TEST_UUID,
+            conversation_id="conv-1",
+            session_id="session-1",
+            transcript="Test question",
+        )
+
+        lines = [line async for line in service.process_stream(req, mock_session)]
+
+    payloads = [json.loads(line.removeprefix("data: ")) for line in lines]
+    error_payloads = [payload for payload in payloads if payload.get("error")]
+    assert error_payloads
+    assert error_payloads[-1]["metadata"]["error_code"] == "embedding_space_mismatch"

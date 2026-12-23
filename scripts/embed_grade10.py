@@ -140,6 +140,7 @@ async def main():
         embeddings=embeddings,
         metadatas=metadatas,
         ids=ids,
+        embedding_model=EMBED_MODEL,
     )
     print(f"  Stored {len(chunks)} chunks in pgvector")
 

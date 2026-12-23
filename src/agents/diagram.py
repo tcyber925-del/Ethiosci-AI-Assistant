@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agents.base import BaseAgent
 from src.llm.router import ModelRouter
+from src.rag.embedding_space import EmbeddingDimensionMismatchError
 from src.retrieval.adapter import RetrievalFilter, VectorStoreAdapter
 from src.schemas.diagram import DiagramPanel
 from src.schemas.streaming import TokenChunk
@@ -247,6 +248,9 @@ class DiagramAgent(BaseAgent):
                             "caption": r.content,
                         }
                     )
+        except EmbeddingDimensionMismatchError:
+            # Configuration error: do not hide it as "no curriculum context".
+            raise
         except Exception:
             logger.warning("rag_retrieval_failed", exc_info=True)
 

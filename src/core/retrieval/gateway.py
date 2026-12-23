@@ -293,12 +293,17 @@ class RetrievalGateway:
         multiplier = _STRATEGY_CANDIDATE_MULTIPLIER.get(strategy, 3)
         n_results = limit * multiplier
         if where is None:
-            raw = await self._vector_store.query(query_embedding, n_results=n_results)
+            raw = await self._vector_store.query(
+                query_embedding,
+                n_results=n_results,
+                query_model=self._embedder.model_name,
+            )
         else:
             raw = await self._vector_store.query(
                 query_embedding,
                 n_results=n_results,
                 where=where,
+                query_model=self._embedder.model_name,
             )
         if not raw["documents"]:
             return []

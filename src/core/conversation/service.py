@@ -23,6 +23,7 @@ from src.guardrails.input.conversation_context import ConversationTracker
 from src.guardrails.input.prompt_injection import PromptInjectionDetector
 from src.guardrails.input.sanitizer import InputSanitizer
 from src.guardrails.output import OutputGuardrailRunner
+from src.rag.embedding_space import EmbeddingDimensionMismatchError
 from src.schemas.common import LanguageEnum
 from src.schemas.conversation import (
     ConversationRequest,
@@ -58,6 +59,23 @@ def _socratic_updates_from_result(result) -> dict:
         }.items()
         if value
     }
+
+
+def _stream_error_chunk(exc: Exception) -> TokenChunk:
+    """Map an exception to an SSE error chunk.
+
+    Embedding-space mismatches are a configuration error, so they carry the
+    same code/status the non-streaming 409 handler returns; once an SSE
+    response has started the status line cannot change.
+    """
+    if isinstance(exc, EmbeddingDimensionMismatchError):
+        return TokenChunk(
+            delta="",
+            done=True,
+            error=str(exc),
+            metadata={"error_code": "embedding_space_mismatch", "status_code": 409},
+        )
+    return TokenChunk(delta="", done=True, error=str(exc))
 
 
 class ConversationService:
@@ -152,6 +170,10 @@ class ConversationService:
                         grade_level=grade_level,
                         db_session=session,
                     )
+                except EmbeddingDimensionMismatchError:
+                    # Configuration error: do not downgrade it to "no diagram";
+                    # the app-level handler turns it into the structured 409.
+                    raise
                 except Exception:
                     logger.warning("tutor_diagram_generate_failed")
 
@@ -187,6 +209,10 @@ class ConversationService:
                 },
             )
         except HTTPException:
+            raise
+        except EmbeddingDimensionMismatchError:
+            # Let the app-level 409 handler return the structured error rather
+            # than flattening it into a generic 500.
             raise
         except Exception as e:
             await session.rollback()
@@ -274,7 +300,7 @@ class ConversationService:
             try:
                 result = await graph_task
             except Exception as exc:
-                chunk = TokenChunk(delta="", done=True, error=str(exc))
+                chunk = _stream_error_chunk(exc)
                 yield f"data: {chunk.model_dump_json()}\n\n"
                 return
 
@@ -302,7 +328,7 @@ class ConversationService:
             chunk = TokenChunk(delta="", done=True, metadata=final_meta)
             yield f"data: {chunk.model_dump_json()}\n\n"
         except Exception as e:
-            chunk = TokenChunk(delta="", done=True, error=str(e))
+            chunk = _stream_error_chunk(e)
             yield f"data: {chunk.model_dump_json()}\n\n"
         finally:
             if not graph_task.done():
@@ -395,7 +421,7 @@ class ConversationService:
             try:
                 result = await graph_task
             except Exception as exc:
-                chunk = TokenChunk(delta="", done=True, error=str(exc))
+                chunk = _stream_error_chunk(exc)
                 yield f"data: {chunk.model_dump_json()}\n\n"
                 return
 
@@ -444,7 +470,7 @@ class ConversationService:
             chunk = TokenChunk(delta="", done=True, metadata=final_meta)
             yield f"data: {chunk.model_dump_json()}\n\n"
         except Exception as e:
-            chunk = TokenChunk(delta="", done=True, error=str(e))
+            chunk = _stream_error_chunk(e)
             yield f"data: {chunk.model_dump_json()}\n\n"
         finally:
             if not graph_task.done():
