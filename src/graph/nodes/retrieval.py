@@ -83,9 +83,13 @@ class RetrievalNode:
             workspace_id=state.workspace_id,
             limit=N_RESULTS,
         )
-        if not results:
+        # The router falls back to global curriculum when the workspace has no
+        # strong match. Only workspace-owned results may shortcut the normal
+        # grade/subject/quality pipeline; a global fallback must go through it.
+        workspace_results = [r for r in results if r.workspace_id == state.workspace_id]
+        if not workspace_results:
             return False
-        converted = [kml_result_to_adapter(r) for r in results]
+        converted = [kml_result_to_adapter(r) for r in workspace_results]
         self._set_chunks(state, converted)
         state.no_content_for_subject = False
         return True

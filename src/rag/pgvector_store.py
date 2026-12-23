@@ -38,6 +38,25 @@ def _translate_where(where: dict, params: dict) -> str:
             raise ValueError(f"Unsupported metadata key: {key!r}")
         value = condition["$eq"]
         param = key if key not in params else f"{key}_{len(params)}"
+        if key == "workspace_id":
+            # Ownership lives on the Knowledge Object, not the chunk metadata.
+            # The KML gateway uses this pseudo-key to keep the vector query
+            # inside one workspace instead of scoping after hydration.
+            if str(value):
+                clauses.append(
+                    "EXISTS (SELECT 1 FROM knowledge_objects AS ko_scope "
+                    "WHERE ko_scope.id = knowledge_embeddings.knowledge_object_id "
+                    f"AND ko_scope.workspace_id = CAST(:{param} AS uuid))"
+                )
+                params[param] = str(value)
+            else:
+                # Empty means "global": no workspace owns the object.
+                clauses.append(
+                    "NOT EXISTS (SELECT 1 FROM knowledge_objects AS ko_scope "
+                    "WHERE ko_scope.id = knowledge_embeddings.knowledge_object_id "
+                    "AND ko_scope.workspace_id IS NOT NULL)"
+                )
+            continue
         if key == "subject":
             # Legacy chunks lack the subject field — they are all biology
             clauses.append(

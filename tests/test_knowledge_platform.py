@@ -104,6 +104,37 @@ class TestKnowledgeRegistry:
         assert got is not None
         assert got.title == "Test Document"
 
+    async def test_register_seeds_workspace_layer(self, registry):
+        ko = NewKnowledgeObject(
+            workspace_id="00000000-0000-0000-0000-000000000001",
+            owner_id="00000000-0000-0000-0000-000000000002",
+            title="Workspace Doc",
+            content_type="pdf",
+        )
+        result, _ = await registry.register(ko)
+        assert result.metadata["layer"] == "workspace"
+
+    async def test_register_seeds_curriculum_layer_for_global_object(self, registry):
+        ko = NewKnowledgeObject(
+            workspace_id="",
+            owner_id="00000000-0000-0000-0000-000000000002",
+            title="Global Doc",
+            content_type="pdf",
+        )
+        result, _ = await registry.register(ko)
+        assert result.metadata["layer"] == "curriculum"
+
+    async def test_register_keeps_explicit_layer(self, registry):
+        ko = NewKnowledgeObject(
+            workspace_id="00000000-0000-0000-0000-000000000001",
+            owner_id="00000000-0000-0000-0000-000000000002",
+            title="Memory Doc",
+            content_type="pdf",
+            metadata={"layer": "memory"},
+        )
+        result, _ = await registry.register(ko)
+        assert result.metadata["layer"] == "memory"
+
     async def test_get_nonexistent_returns_none(self, registry):
         result = await registry.get("00000000-0000-0000-0000-000000009999")
         assert result is None

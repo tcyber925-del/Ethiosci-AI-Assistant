@@ -95,8 +95,8 @@ class RetrievalGateway:
             strategy = "vector_only"
 
         max_layers = len(layers) if plan.depth <= 0 else min(plan.depth, len(layers))
-        collected: list[RetrievalResult] = []
-        seen: set[str] = set()
+        collected: dict[str, RetrievalResult] = {}
+        order: list[str] = []
         # Embed once: every layer queries the same vector space with the same
         # query vector, only the filter and post-hydration scope differ.
         query_embedding = await self._embedder.embed_text(q)
@@ -106,27 +106,38 @@ class RetrievalGateway:
             if layer not in _SUPPORTED_LAYERS:
                 logger.warning("unsupported_retrieval_layer", layer=layer)
                 continue
-            if layer == _WORKSPACE_LAYER and not workspace_id:
-                logger.warning("workspace_layer_requires_workspace_id", query=q[:50])
+            # Only global layers may be queried without an owner scope. A
+            # personal/memory/organization request without a workspace would
+            # otherwise match every tenant's objects for that layer.
+            if layer not in _GLOBAL_LAYERS and not workspace_id:
+                logger.warning(
+                    "layer_requires_workspace_id",
+                    layer=layer,
+                    query_length=len(q),
+                )
                 continue
             if layer in _GLOBAL_LAYERS:
                 scope = _SCOPE_GLOBAL
             else:
-                scope = _SCOPE_WORKSPACE if workspace_id else _SCOPE_ANY
+                scope = _SCOPE_WORKSPACE
             layer_results = await self._search_layer(
                 q,
                 workspace_id,
                 limit,
-                where=self._layer_filter(layer),
+                where=self._layer_filter(layer, workspace_id),
                 strategy=strategy,
                 scope=scope,
                 query_embedding=query_embedding,
             )
             for result in layer_results:
-                if result.ko_id in seen:
-                    continue
-                seen.add(result.ko_id)
-                collected.append(result)
+                existing = collected.get(result.ko_id)
+                if existing is None:
+                    collected[result.ko_id] = result
+                    order.append(result.ko_id)
+                elif result.score > existing.score:
+                    # Same object surfaced by a lower-priority layer with a
+                    # better score: keep the stronger match.
+                    collected[result.ko_id] = result
 
             best_score = max((r.score for r in layer_results), default=0.0)
             if plan.threshold > 0 and best_score >= plan.threshold:
@@ -138,23 +149,39 @@ class RetrievalGateway:
                 )
                 break
 
-        return collected[:limit]
+        # Rank the merged layers by relevance instead of truncating in layer
+        # order: a weak first layer must not crowd out a stronger fallback.
+        # The sort is stable, so equal scores keep layer priority.
+        merged = [collected[ko_id] for ko_id in order]
+        return sorted(merged, key=lambda r: r.score, reverse=True)[:limit]
 
     @staticmethod
-    def _layer_filter(layer: str) -> dict | None:
+    def _layer_filter(layer: str, workspace_id: str | None) -> dict | None:
         """Return the vector-store filter for a layer, if one is needed.
 
         Workspace ownership lives on the Knowledge Object in the registry
         (``KnowledgeObject.workspace_id``), not in chunk metadata, so the
-        workspace layer is queried unscoped and scoped after hydration. The
-        curriculum layer is the broad fallback store: it matches chunks tagged
-        as curriculum plus legacy chunks that predate the ``layer`` metadata
-        field (empty/missing), so it never returns another layer's documents.
-        Remaining layers match the ``layer`` metadata field persisted by the
-        ingestion pipeline (see ``PGVectorStore.add_documents``).
+        workspace layer pushes ownership into the query through the
+        ``workspace_id`` pseudo-key understood by ``PGVectorStore`` (an
+        ``EXISTS`` against ``knowledge_objects``). That keeps other tenants'
+        chunks from filling the top-k window before hydration. The curriculum
+        layer is the broad fallback store: it matches chunks tagged as
+        curriculum plus legacy chunks that predate the ``layer`` metadata
+        field (empty/missing). Remaining layers match the ``layer`` metadata
+        field persisted by the ingestion pipeline (see
+        ``PGVectorStore.add_documents``) and are also restricted to the
+        caller's workspace.
+
+        Non-curriculum layers depend on ``layer`` being present in Knowledge
+        Object metadata. ``KnowledgeRegistry.register`` seeds it
+        (``workspace`` for workspace-owned objects, ``curriculum`` for global
+        ones); data registered before that seed needs a backfill. Legacy
+        workspace chunks with an empty ``layer`` can still crowd the
+        curriculum candidate window until they are backfilled, but they are
+        dropped by the post-hydration global scope check.
         """
         if layer == _WORKSPACE_LAYER:
-            return None
+            return {"workspace_id": {"$eq": workspace_id}} if workspace_id else None
         if layer == _DEFAULT_LAYER:
             return {
                 "$or": [
@@ -162,7 +189,10 @@ class RetrievalGateway:
                     {"layer": {"$eq": ""}},
                 ]
             }
-        return {"layer": {"$eq": layer}}
+        layer_filter = {"layer": {"$eq": layer}}
+        if workspace_id:
+            return {"$and": [layer_filter, {"workspace_id": {"$eq": workspace_id}}]}
+        return layer_filter
 
     async def _search_layer(
         self,
