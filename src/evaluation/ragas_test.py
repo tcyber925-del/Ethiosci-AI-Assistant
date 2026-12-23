@@ -218,7 +218,7 @@ if __name__ == "__main__":
                 "Ragas/datasets not installed; using the heuristic fallback, "
                 "which reports 0.0 for context recall and precision."
             )
-            print('Install the eval extra with: uv pip install -e ".[eval]"')
+            print("Install them with: uv pip install ragas datasets")
         print("Use: from src.evaluation.ragas_test import run_evaluation")
         print("     results = await run_evaluation(answers, contexts)")
         print("     results['method'] reports 'ragas', 'heuristic' or 'error'")

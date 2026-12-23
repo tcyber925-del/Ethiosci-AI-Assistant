@@ -443,7 +443,7 @@ def run_rag_gate(args: argparse.Namespace) -> int:
     """Run the offline RAG retrieval regression gate."""
     from evaluation.rag.gate import run_retrieval_gate, write_retrieval_report
 
-    report = run_retrieval_gate()
+    report = run_retrieval_gate(save_baseline=args.save_baseline)
     report_path = write_retrieval_report(report, args.report_dir)
 
     logger.info(
