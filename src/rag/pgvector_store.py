@@ -14,14 +14,10 @@ logger = structlog.get_logger()
 
 # The BM25 staleness check asks for the fingerprint on every hybrid search.
 # A short TTL keeps that from becoming a full-table aggregate per query while
-# bounding cross-process staleness after an ingest/delete elsewhere.
+# bounding cross-process staleness after an ingest/delete elsewhere. The cache
+# lives on each store instance, not the module, so it cannot leak between
+# databases or collections.
 _FINGERPRINT_TTL_SECONDS = 15.0
-_fingerprint_cache: tuple[float, str] | None = None
-
-
-def _invalidate_fingerprint_cache() -> None:
-    global _fingerprint_cache
-    _fingerprint_cache = None
 
 
 def _parse_metadata(raw) -> dict:
@@ -52,6 +48,12 @@ class PGVectorStore:
 
     def __init__(self, collection_name: str = None):
         self.collection_name = collection_name or settings.collection_name
+        # Per-store cache: a module-level value would leak between databases
+        # and collections and could not be invalidated per store.
+        self._fingerprint_cache: tuple[float, str] | None = None
+
+    def _invalidate_fingerprint_cache(self) -> None:
+        self._fingerprint_cache = None
 
     async def add_documents(
         self,
@@ -99,7 +101,7 @@ class PGVectorStore:
                 )
                 session.add(embedding)
             await session.commit()
-        _invalidate_fingerprint_cache()
+        self._invalidate_fingerprint_cache()
         logger.info("vectors_added_pgvector", count=n)
 
     async def query(
@@ -185,8 +187,7 @@ class PGVectorStore:
         include the newest ``created_at`` as well. Cached briefly: this runs on
         every hybrid search and the aggregate has no index to lean on.
         """
-        global _fingerprint_cache
-        cached = _fingerprint_cache
+        cached = self._fingerprint_cache
         now = time.monotonic()
         if cached is not None and now - cached[0] < _FINGERPRINT_TTL_SECONDS:
             return cached[1]
@@ -199,7 +200,7 @@ class PGVectorStore:
             )
             count, newest = result.one()
         value = f"pgvector:{count}:{newest}"
-        _fingerprint_cache = (now, value)
+        self._fingerprint_cache = (now, value)
         return value
 
     async def delete_collection(self):
@@ -207,7 +208,7 @@ class PGVectorStore:
         async with factory() as session:
             await session.execute(sa_text("DELETE FROM knowledge_embeddings"))
             await session.commit()
-        _invalidate_fingerprint_cache()
+        self._invalidate_fingerprint_cache()
         logger.info("pgvector_collection_cleared")
 
     async def delete_by_grade(self, grade_level: int) -> int:
@@ -218,7 +219,7 @@ class PGVectorStore:
                 {"grade": str(grade_level)},
             )
             await session.commit()
-        _invalidate_fingerprint_cache()
+        self._invalidate_fingerprint_cache()
         logger.info("pgvector_grade_cleared", grade_level=grade_level, deleted=result.rowcount)
         return result.rowcount
 

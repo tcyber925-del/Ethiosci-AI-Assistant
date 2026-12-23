@@ -5,6 +5,7 @@ All retrieval-adjacent code goes through this interface.
 ChromaDB can be swapped without touching agents or ingestion.
 """
 
+import asyncio
 from typing import Optional
 
 import structlog
@@ -205,12 +206,7 @@ class VectorStoreAdapter:
 
     async def _store_fingerprint(self) -> str:
         """Signature of the backing store, compared against the BM25 pickle stamp."""
-        if self.vector_store._use_pgvector:
-            return await self.vector_store._get_pg().fingerprint()
-        collection = self.vector_store._get_collection()
-        if collection is None:
-            return "chroma:none"
-        return f"chroma:{collection.count()}"
+        return await self.vector_store._get_pg().fingerprint()
 
     async def _bm25_search_raw(
         self,
@@ -228,23 +224,28 @@ class VectorStoreAdapter:
             # results are still usable, so degrade to "no BM25 results".
             logger.exception("bm25_fingerprint_failed")
             return []
-        if not self.bm25_index.exists() or self.bm25_index.is_stale(stamp):
+        if not self.bm25_index.exists() or await asyncio.to_thread(
+            self.bm25_index.is_stale, stamp
+        ):
             try:
                 await self.build_bm25_index(stamp=stamp)
             except Exception:
                 logger.exception("bm25_lazy_build_failed")
             # Never answer from an index that no longer matches the store: a
             # failed rebuild must not resurrect deleted chunks.
-            if not self.bm25_index.exists() or self.bm25_index.is_stale(stamp):
+            if not self.bm25_index.exists() or await asyncio.to_thread(
+                self.bm25_index.is_stale, stamp
+            ):
                 return []
 
         try:
-            bm25_results = self.bm25_index.search(
+            bm25_results = await asyncio.to_thread(
+                self.bm25_index.search,
                 query,
-                n_results=n_results,
-                grade_level=grade_level,
-                source_type=source_type,
-                subject=subject,
+                n_results,
+                grade_level,
+                source_type,
+                subject,
             )
         except Exception:
             logger.exception("bm25_search_failed")
@@ -362,22 +363,17 @@ class VectorStoreAdapter:
         if stamp is None:
             stamp = await self._store_fingerprint()
 
-        if self.vector_store._use_pgvector:
-            all_docs = await self.vector_store._get_pg().get_all()
-        else:
-            collection = self.vector_store._get_collection()
-            if collection is None:
-                logger.warning("bm25_build_skipped_pgvector_store")
-                return
-            all_docs = collection.get(include=["documents", "metadatas"])
+        all_docs = await self.vector_store._get_pg().get_all()
 
         # Clear first: an emptied store must not keep serving the old pickle.
-        self.bm25_index.clear()
+        await asyncio.to_thread(self.bm25_index.clear)
         if not all_docs["documents"]:
             logger.warning("bm25_build_no_documents")
             return
 
-        self.bm25_index.build(
+        # Tokenizing and building BM25Okapi is CPU work; keep it off the loop.
+        await asyncio.to_thread(
+            self.bm25_index.build,
             documents=all_docs["documents"],
             ids=all_docs["ids"],
             metadatas=all_docs["metadatas"],

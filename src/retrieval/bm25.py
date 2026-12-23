@@ -7,6 +7,7 @@ Persisted to disk via pickle for fast reload.
 import os
 import pickle
 import re
+import tempfile
 from typing import Optional
 
 import structlog
@@ -148,6 +149,9 @@ class BM25Index:
 
     def is_stale(self, stamp: Optional[str]) -> bool:
         """True when the persisted/in-memory index was not built from ``stamp``."""
+        if stamp is None:
+            # A caller without a fingerprint must not be told the index is fresh.
+            return True
         if self._bm25 is None:
             try:
                 self._load()
@@ -158,20 +162,31 @@ class BM25Index:
         return self._stamp != stamp
 
     def _save(self):
-        os.makedirs(os.path.dirname(self.persist_path) or ".", exist_ok=True)
-        tmp_path = f"{self.persist_path}.tmp"
-        with open(tmp_path, "wb") as f:
-            pickle.dump(
-                {
-                    "corpus": self._corpus,
-                    "doc_ids": self._doc_ids,
-                    "metadatas": self._metadatas,
-                    "stamp": self._stamp,
-                },
-                f,
-            )
-        # Atomic replace: a concurrent reader must never see a partial pickle.
-        os.replace(tmp_path, self.persist_path)
+        directory = os.path.dirname(self.persist_path) or "."
+        os.makedirs(directory, exist_ok=True)
+        # Unique temp file per writer: a fixed ".tmp" name races between the API,
+        # CLI and cron, and can publish a truncated pickle.
+        fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".bm25-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                pickle.dump(
+                    {
+                        "corpus": self._corpus,
+                        "doc_ids": self._doc_ids,
+                        "metadatas": self._metadatas,
+                        "stamp": self._stamp,
+                    },
+                    f,
+                )
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.persist_path)
+        except BaseException:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def _load(self):
         if not os.path.exists(self.persist_path):

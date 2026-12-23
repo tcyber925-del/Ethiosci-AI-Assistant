@@ -63,25 +63,6 @@ class TestLazyBm25Build:
         assert tmp_index.exists()
         pg.get_all.assert_awaited_once()
 
-    async def test_chroma_build_awaits_collection_get_in_running_loop(self, tmp_index):
-        collection = MagicMock()
-        collection.count.return_value = 0
-        collection.get.return_value = {
-            "documents": ["mitochondria produce energy"],
-            "metadatas": [{"grade_level": 11}],
-            "ids": ["c1"],
-        }
-        vector_store = MagicMock()
-        vector_store._use_pgvector = False
-        vector_store._get_collection.return_value = collection
-
-        adapter = _make_adapter(vector_store, tmp_index)
-        results = await adapter._bm25_search_raw("mitochondria", n_results=5)
-
-        assert results, "BM25 search should return results after lazy build"
-        assert tmp_index.exists()
-        collection.get.assert_called_once()
-
     async def test_build_failure_degrades_to_empty(self, tmp_index):
         vector_store = MagicMock()
         vector_store._use_pgvector = True
@@ -127,8 +108,9 @@ class TestStaleIndexInvalidation:
             }
 
         async def fingerprint():
-            # Stands in for pgvector's count + newest created_at signature.
-            return f"fp:{len(documents)}:{'|'.join(documents)}"
+            # Stands in for pgvector's COUNT(*) + MAX(created_at): a same-count
+            # re-ingest changes the newest chunk, so the stamp must change too.
+            return f"fp:{len(documents)}:{documents[-1] if documents else ''}"
 
         pg.get_all.side_effect = get_all
         pg.fingerprint.side_effect = fingerprint
@@ -228,11 +210,8 @@ class TestHybridSearchDegradation:
         assert [r.content for r in results] == ["dense doc"]
     async def test_embedding_failure_falls_back_to_bm25(self, tmp_index):
         """A failing embedding provider must not abort retrieval when BM25 works."""
-        collection = MagicMock()
-        collection.count.return_value = 0
         vector_store = MagicMock()
-        vector_store._use_pgvector = False
-        vector_store._get_collection.return_value = collection
+        vector_store._get_pg.return_value = _pg_store("chroma:0")
         vector_store.query = AsyncMock()
 
         adapter = _make_adapter(vector_store, tmp_index)
@@ -255,11 +234,8 @@ class TestHybridSearchDegradation:
         assert adapter._dense_unavailable is True
 
     async def test_dense_failure_is_not_retried_within_request(self, tmp_index):
-        collection = MagicMock()
-        collection.count.return_value = 0
         vector_store = MagicMock()
-        vector_store._use_pgvector = False
-        vector_store._get_collection.return_value = collection
+        vector_store._get_pg.return_value = _pg_store("chroma:0")
         vector_store.query = AsyncMock()
 
         adapter = _make_adapter(vector_store, tmp_index)
