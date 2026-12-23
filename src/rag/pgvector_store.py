@@ -1,4 +1,5 @@
 import json
+import time
 import uuid
 from typing import Optional
 
@@ -9,6 +10,7 @@ from src.config import settings
 from src.database.models import KnowledgeEmbedding
 from src.database.session import async_session_factory
 from src.rag.embedding_space import (
+    EmbeddingDimensionMismatchError,
     EmbeddingSpace,
     configured_embedding_model,
     validate_embedding_batch,
@@ -32,6 +34,16 @@ _EMBEDDING_SPACE_SQL = sa_text(
     ORDER BY 1
     """
 )
+
+# The aggregate scans every row, so it must not run on each retrieval. Cache it
+# per collection: local writes invalidate immediately, and the TTL bounds how
+# long another process's writes can stay invisible.
+_SPACE_CACHE_TTL_SECONDS = 60.0
+_space_profile_cache: dict[str, tuple[float, list[EmbeddingSpace]]] = {}
+
+
+def _clear_space_profile_cache() -> None:
+    _space_profile_cache.clear()
 
 
 def _parse_metadata(raw) -> dict:
@@ -85,10 +97,25 @@ class PGVectorStore:
         # Reject a batch that mixes dimensions before it reaches the index.
         incoming_dimension = validate_embedding_batch(embeddings[:n])
         resolved_model = embedding_model or configured_embedding_model()
+        # A per-chunk override must not smuggle a second model into one batch.
+        chunk_models = sorted(
+            {metadatas[i].get("embedding_model") or resolved_model for i in range(n)}
+        )
+        if len(chunk_models) > 1:
+            raise EmbeddingDimensionMismatchError(
+                "Embedding batch mixes vectors from multiple models "
+                f"{chunk_models}; embed the whole batch with one model."
+            )
+        if chunk_models:
+            resolved_model = chunk_models[0]
         async with factory() as session:
             # Also refuse to mix with what is already stored: a provider switch
             # plus a partial re-index must fail here, not on the next read.
-            validate_index_batch(incoming_dimension, await self._load_embedding_spaces(session))
+            validate_index_batch(
+                incoming_dimension,
+                await self._load_embedding_spaces(session),
+                batch_model=resolved_model,
+            )
             for i in range(n):
                 text = texts[i]
                 emb = embeddings[i]
@@ -120,9 +147,14 @@ class PGVectorStore:
                 )
                 session.add(embedding)
             await session.commit()
+        _space_profile_cache.pop(self.collection_name, None)
         logger.info("vectors_added_pgvector", count=n, embedding_model=resolved_model)
 
     async def _load_embedding_spaces(self, session) -> list[EmbeddingSpace]:
+        cache_key = self.collection_name
+        cached = _space_profile_cache.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _SPACE_CACHE_TTL_SECONDS:
+            return list(cached[1])
         result = await session.execute(_EMBEDDING_SPACE_SQL)
         spaces: list[EmbeddingSpace] = []
         for row in result.fetchall():
@@ -135,6 +167,7 @@ class PGVectorStore:
                     count=int(row[2] or 0),
                 )
             )
+        _space_profile_cache[cache_key] = (time.monotonic(), spaces)
         return spaces
 
     async def embedding_dimension(self) -> int:
@@ -240,6 +273,7 @@ class PGVectorStore:
         async with factory() as session:
             await session.execute(sa_text("DELETE FROM knowledge_embeddings"))
             await session.commit()
+        _space_profile_cache.pop(self.collection_name, None)
         logger.info("pgvector_collection_cleared")
 
     async def delete_by_grade(self, grade_level: int) -> int:
@@ -250,6 +284,7 @@ class PGVectorStore:
                 {"grade": str(grade_level)},
             )
             await session.commit()
+        _space_profile_cache.pop(self.collection_name, None)
         logger.info("pgvector_grade_cleared", grade_level=grade_level, deleted=result.rowcount)
         return result.rowcount
 

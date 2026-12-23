@@ -63,7 +63,10 @@ class ModelRouter:
         # Model that actually produced the latest embedding call. The
         # OpenRouter path can silently fall back to Ollama, and callers must
         # label stored vectors with what really ran, not what was configured.
+        # The list holds one entry per returned vector for the latest call so a
+        # batch that fell back midway can be detected instead of mislabeled.
         self.last_embedding_model: str | None = None
+        self.last_embedding_models: list[str] = []
         if preferred_model:
             self._manager.set_active_model(preferred_model)
 
@@ -229,6 +232,7 @@ class ModelRouter:
         try:
             embedding = await provider.generate_embedding(text)
             self.last_embedding_model = settings.openrouter_embed_model
+            self.last_embedding_models = [self.last_embedding_model]
             return embedding
         except Exception:
             logger.warning("openrouter_embed_failed, falling back to Ollama", exc_info=True)
@@ -236,6 +240,7 @@ class ModelRouter:
             try:
                 embedding = await client.generate_embedding(text)
                 self.last_embedding_model = settings.ollama_embed_model
+                self.last_embedding_models = [self.last_embedding_model]
                 return embedding
             finally:
                 await client.close()
@@ -247,12 +252,19 @@ class ModelRouter:
         try:
             embeddings = await provider.generate_embeddings(list(texts))
             self.last_embedding_model = settings.openrouter_embed_model
+            self.last_embedding_models = [self.last_embedding_model] * len(embeddings)
             return embeddings
         except Exception:
             logger.warning("openrouter_embed_batch_failed, falling back to Ollama", exc_info=True)
             results = []
+            models: list[str] = []
             for text in texts:
                 results.append(await self.generate_embedding(text))
+                # generate_embedding records the model it actually used; keep
+                # every one so a mixed batch is detectable by the caller.
+                models.append(self.last_embedding_model or settings.ollama_embed_model)
+            self.last_embedding_models = models
+            self.last_embedding_model = models[-1] if models else None
             return results
 
     async def close(self):

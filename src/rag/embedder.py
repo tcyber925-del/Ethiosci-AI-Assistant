@@ -5,7 +5,12 @@ import structlog
 
 from src.config import settings
 from src.llm.router import ModelRouter
-from src.rag.embedding_space import LOCAL_EMBEDDING_MODEL, configured_embedding_model
+from src.rag.embedding_space import (
+    LOCAL_EMBEDDING_MODEL,
+    EmbeddingDimensionMismatchError,
+    configured_embedding_model,
+    validate_embedding_batch,
+)
 
 logger = structlog.get_logger()
 
@@ -64,18 +69,45 @@ class Embedder:
         self._last_model: str | None = None
         self._last_dimension: int | None = None
 
-    def _record(self, embeddings: list[list[float]], model: str, from_router: bool = False) -> None:
+    def _models_from_router(self, expected: int) -> list[str]:
+        """Models the router used for its latest call, one per vector if known."""
+        models = getattr(self.router, "last_embedding_models", None)
+        if isinstance(models, list):
+            known = [m for m in models if isinstance(m, str) and m]
+            if known:
+                return known
+        actual = getattr(self.router, "last_embedding_model", None)
+        if isinstance(actual, str) and actual:
+            return [actual] * expected
+        return []
+
+    @staticmethod
+    def _single_model(models: list[str]) -> str | None:
+        """Return the shared model of a call, raising if a fallback split it."""
+        unique = sorted(set(models))
+        if len(unique) > 1:
+            raise EmbeddingDimensionMismatchError(
+                "Embedding batch mixes vectors from multiple models "
+                f"{unique}; a provider fallback happened mid-batch. Re-embed the "
+                "batch with one model before storing or querying."
+            )
+        return unique[0] if unique else None
+
+    def _record(
+        self,
+        embeddings: list[list[float]],
+        model: str,
+        models: list[str] | None = None,
+    ) -> None:
         # An empty batch produced no vectors: do not claim a backend for it.
         if not embeddings:
             return
+        # A single batch must not mix dimensions, whatever the provider did.
+        validate_embedding_batch(embeddings)
         self._last_dimension = len(embeddings[0])
-        if from_router:
-            # The router may have fallen back (OpenRouter -> Ollama); record
-            # the model that actually ran.
-            actual = getattr(self.router, "last_embedding_model", None)
-            if isinstance(actual, str) and actual:
-                model = actual
-        self._last_model = model
+        # The router may have fallen back (OpenRouter -> Ollama); record the
+        # model that actually ran and reject a batch that mixed several.
+        self._last_model = self._single_model(models or []) or model
 
     @property
     def dimension(self) -> int:
@@ -94,12 +126,18 @@ class Embedder:
     async def embed_text(self, text: str, use_ollama: bool = False) -> list[float]:
         if use_ollama or self._force_ollama:
             embedding = await self.router.generate_embedding(text)
-            self._record([embedding], settings.ollama_embed_model, from_router=True)
+            self._record(
+                [embedding], settings.ollama_embed_model, models=self._models_from_router(1)
+            )
             return embedding
 
         if self._use_openrouter():
             embeddings = await self.router.generate_embeddings([text])
-            self._record(embeddings, settings.openrouter_embed_model, from_router=True)
+            self._record(
+                embeddings,
+                settings.openrouter_embed_model,
+                models=self._models_from_router(len(embeddings)),
+            )
             return embeddings[0]
 
         model = self._get_local_model()
@@ -112,15 +150,33 @@ class Embedder:
             return embedding
 
         embedding = await self.router.generate_embedding(text)
-        self._record([embedding], configured_embedding_model(), from_router=True)
+        self._record(
+            [embedding],
+            configured_embedding_model(),
+            models=self._models_from_router(1),
+        )
         return embedding
 
     async def _embed_with_fallback(self, texts: list[str]) -> list[list[float]]:
         """Re-embed a batch one text at a time when the provider dropped items."""
         embeddings: list[list[float]] = []
+        first_model: str | None = None
         for text in texts:
             emb = await self.router.generate_embeddings([text])
-            embeddings.append(emb[0] if emb else await self.router.generate_embedding(text))
+            if not emb:
+                emb = [await self.router.generate_embedding(text)]
+            embeddings.append(emb[0])
+            model = self._single_model(self._models_from_router(1))
+            if model:
+                if first_model is None:
+                    first_model = model
+                elif model != first_model:
+                    raise EmbeddingDimensionMismatchError(
+                        "Embedding batch mixes vectors from multiple models "
+                        f"['{first_model}', '{model}']; a provider fallback happened "
+                        "mid-batch. Re-embed the batch with one model before storing "
+                        "or querying."
+                    )
         return embeddings
 
     async def embed_batch(
@@ -129,12 +185,12 @@ class Embedder:
         if use_ollama or self._force_ollama:
             per_text: list[list[float]] = []
             for text in texts:
-                emb = await self.embed_text(text, use_ollama=True)
-                per_text.append(emb)
+                per_text.append(await self.embed_text(text, use_ollama=True))
             return per_text
 
         if self._use_openrouter():
             batched: list[list[float]] = []
+            used_models: list[str] = []
             for i in range(0, len(texts), batch_size):
                 chunk = texts[i : i + batch_size]
                 embeddings = await self.router.generate_embeddings(list(chunk))
@@ -146,9 +202,10 @@ class Embedder:
                         offset=i,
                     )
                     embeddings = await self._embed_with_fallback(list(chunk))
+                used_models.extend(self._models_from_router(len(embeddings)))
                 batched.extend(embeddings)
                 gc.collect()
-            self._record(batched, settings.openrouter_embed_model, from_router=True)
+            self._record(batched, settings.openrouter_embed_model, models=used_models)
             return batched
 
         model = self._get_local_model()

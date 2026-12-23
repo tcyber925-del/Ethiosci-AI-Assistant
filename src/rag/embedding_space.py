@@ -57,6 +57,23 @@ def describe_spaces(spaces: list[EmbeddingSpace]) -> str:
     return "; ".join(parts)
 
 
+def _single_known_model(spaces: list[EmbeddingSpace], action: str) -> str | None:
+    """Return the one model recorded in the index, rejecting a multi-model index.
+
+    ``None`` means every stored row is legacy data without model metadata.
+    """
+    models = sorted({space.model for space in spaces if space.model})
+    if len(models) > 1:
+        raise EmbeddingDimensionMismatchError(
+            "Embedding index is inconsistent: it contains vectors from multiple "
+            f"embedding models {models} ({describe_spaces(spaces)}). Two models can "
+            "share a dimension but still produce incomparable vectors. Re-ingest the "
+            f"corpus with a single embedding model before {action} "
+            "(scripts/reingest_all.py)."
+        )
+    return models[0] if models else None
+
+
 def validate_query_space(
     query_dimension: int,
     spaces: list[EmbeddingSpace],
@@ -67,6 +84,12 @@ def validate_query_space(
     An empty index has no space to compare against. A mixed index is rejected
     because a single distance operator cannot compare vectors of different
     dimensions, and silently skipping the odd rows would corrupt ranking.
+
+    Model policy: an index may hold only one known model, and a query that
+    reports a model must match it even when the dimensions agree. Legacy rows
+    whose ``embedding_model`` is ``None`` predate the metadata; they are
+    treated as unknown and do not constrain the comparison (they are
+    backfilled the next time they are re-ingested).
     """
     if query_dimension <= 0:
         raise EmbeddingDimensionMismatchError(
@@ -86,11 +109,11 @@ def validate_query_space(
 
     stored_dimension = dimensions[0]
     if query_dimension == stored_dimension:
-        stored_models = sorted({space.model for space in spaces if space.model})
-        if query_model and stored_models and query_model not in stored_models:
+        stored_model = _single_known_model(spaces, "querying")
+        if query_model and stored_model and query_model != stored_model:
             raise EmbeddingDimensionMismatchError(
                 f"Embedding model mismatch: the query was embedded with '{query_model}', "
-                f"but the knowledge index was built with {', '.join(stored_models)}. Use "
+                f"but the knowledge index was built with {stored_model}. Use "
                 "the model that produced the index, or re-embed the corpus with the "
                 "current model (scripts/reingest_all.py) before querying."
             )
@@ -107,12 +130,22 @@ def validate_query_space(
     )
 
 
-def validate_index_batch(batch_dimension: int | None, spaces: list[EmbeddingSpace]) -> None:
+def validate_index_batch(
+    batch_dimension: int | None,
+    spaces: list[EmbeddingSpace],
+    batch_model: str | None = None,
+) -> None:
     """Refuse to write vectors that do not fit the stored index.
 
     ``add_documents`` used to validate only within the incoming batch, so a
     provider switch followed by a partial re-index could poison the whole index
-    with a second dimension, breaking retrieval for every grade.
+    with a second dimension, breaking retrieval for every grade. Dimensions
+    alone are not enough: two models can share a dimension while producing
+    incomparable vectors, so the incoming model is checked too.
+
+    Legacy rows (``embedding_model`` is ``None``) do not constrain the check;
+    ``batch_model`` of ``None`` means the caller could not report a model and
+    the dimension check applies alone.
     """
     if batch_dimension is None or not spaces:
         return
@@ -130,6 +163,13 @@ def validate_index_batch(batch_dimension: int | None, spaces: list[EmbeddingSpac
             f"Refusing to add {batch_dimension}-dimensional vectors to an index that "
             f"holds {describe_spaces(spaces)}. Re-embed the corpus with one model, or "
             "clear the collection first (scripts/reingest_all.py)."
+        )
+    stored_model = _single_known_model(spaces, "adding more vectors")
+    if batch_model and stored_model and batch_model != stored_model:
+        raise EmbeddingDimensionMismatchError(
+            f"Refusing to add vectors from '{batch_model}' to an index built with "
+            f"'{stored_model}' ({describe_spaces(spaces)}). Re-embed the corpus with "
+            "one model, or clear the collection first (scripts/reingest_all.py)."
         )
 
 

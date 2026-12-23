@@ -70,6 +70,14 @@ def _install_factory(monkeypatch, session):
     monkeypatch.setattr(pg_module, "async_session_factory", lambda: lambda: _SessionCtx(session))
 
 
+@pytest.fixture(autouse=True)
+def _reset_space_profile_cache():
+    """Keep the process-wide space cache from leaking between tests."""
+    pg_module._clear_space_profile_cache()
+    yield
+    pg_module._clear_space_profile_cache()
+
+
 class TestEmbeddingSpaceValidation:
     def test_matching_query_is_accepted(self):
         validate_query_space(384, [EmbeddingSpace(384, "mini", 10)])
@@ -120,6 +128,27 @@ class TestEmbeddingSpaceValidation:
             validate_index_batch(
                 384, [EmbeddingSpace(384, "mini", 1), EmbeddingSpace(2048, "nemotron", 1)]
             )
+
+    def test_query_rejects_multiple_models_with_same_dimension(self):
+        with pytest.raises(EmbeddingDimensionMismatchError, match="multiple"):
+            validate_query_space(
+                384,
+                [EmbeddingSpace(384, "mini", 1), EmbeddingSpace(384, "other-model", 1)],
+            )
+
+    def test_index_batch_rejects_same_dimension_different_model(self):
+        with pytest.raises(EmbeddingDimensionMismatchError, match="Refusing to add vectors"):
+            validate_index_batch(
+                384, [EmbeddingSpace(384, "mini", 5)], batch_model="other-model"
+            )
+
+    def test_index_batch_allows_legacy_rows_without_model(self):
+        # Explicit policy: rows that predate model metadata cannot constrain
+        # the check; they are backfilled when re-ingested.
+        validate_index_batch(384, [EmbeddingSpace(384, None, 5)], batch_model="mini")
+
+    def test_query_allows_legacy_rows_without_model(self):
+        validate_query_space(384, [EmbeddingSpace(384, None, 5)], query_model="mini")
 
 
 class TestAddDocumentsMetadata:
@@ -186,6 +215,35 @@ class TestAddDocumentsMetadata:
             )
         assert session.added == []
 
+    async def test_rejects_same_dimension_different_model(self, monkeypatch):
+        session = _Session(profile_rows=[(384, "mini", 5)])
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        with pytest.raises(EmbeddingDimensionMismatchError, match="Refusing to add vectors"):
+            await store.add_documents(
+                texts=["hello"],
+                embeddings=[[0.1] * 384],
+                metadatas=[{}],
+                ids=["chunk-1"],
+                embedding_model="other-model",
+            )
+        assert session.added == []
+
+    async def test_rejects_batch_mixing_per_chunk_models(self, monkeypatch):
+        session = _Session()
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        with pytest.raises(EmbeddingDimensionMismatchError, match="multiple models"):
+            await store.add_documents(
+                texts=["a", "b"],
+                embeddings=[[0.1] * 384, [0.1] * 384],
+                metadatas=[{"embedding_model": "mini"}, {"embedding_model": "other"}],
+                ids=["1", "2"],
+            )
+        assert session.added == []
+
 
 class TestQueryDimensionValidation:
     async def test_query_mismatch_raises_before_similarity_search(self, monkeypatch):
@@ -234,6 +292,62 @@ class TestQueryDimensionValidation:
 
         with pytest.raises(EmbeddingDimensionMismatchError, match="model mismatch"):
             await store.query([0.1] * 384, query_model="other-model")
+
+    async def test_query_allows_legacy_store_without_model(self, monkeypatch):
+        session = _Session(profile_rows=[(384, None, 1)], query_rows=[])
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        # Explicit legacy policy: unknown stored model cannot block the query.
+        result = await store.query([0.1] * 384, query_model="mini")
+        assert result["documents"] == []
+
+
+class TestEmbeddingSpaceCache:
+    async def test_profile_is_cached_between_reads(self, monkeypatch):
+        session = _Session(profile_rows=[(384, "mini", 1)])
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        assert await store.embedding_dimension() == 384
+        assert await store.embedding_dimension() == 384
+
+        profile_calls = [sql for sql, _ in session.executed if "GROUP BY" in sql]
+        assert len(profile_calls) == 1
+
+    async def test_write_invalidates_cache(self, monkeypatch):
+        session = _Session(profile_rows=[(384, "mini", 1)])
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        await store.embedding_dimension()
+        await store.add_documents(
+            texts=["x"],
+            embeddings=[[0.1] * 384],
+            metadatas=[{}],
+            ids=["1"],
+            embedding_model="mini",
+        )
+        await store.embedding_dimension()
+
+        profile_calls = [sql for sql, _ in session.executed if "GROUP BY" in sql]
+        assert len(profile_calls) == 2
+
+    async def test_expired_cache_is_reloaded(self, monkeypatch):
+        session = _Session(profile_rows=[(384, "mini", 1)])
+        _install_factory(monkeypatch, session)
+        store = PGVectorStore()
+
+        await store.embedding_dimension()
+        timestamp, spaces = pg_module._space_profile_cache[store.collection_name]
+        pg_module._space_profile_cache[store.collection_name] = (
+            timestamp - pg_module._SPACE_CACHE_TTL_SECONDS - 1,
+            spaces,
+        )
+        await store.embedding_dimension()
+
+        profile_calls = [sql for sql, _ in session.executed if "GROUP BY" in sql]
+        assert len(profile_calls) == 2
 
 
 class TestEmbeddingDimensionLookup:
@@ -296,3 +410,48 @@ class TestEmbedderIdentity:
         await embedder.embed_batch([])
 
         assert embedder._last_model is None
+
+
+class _ModelTrackingRouter:
+    """Router stub that reports a different model on each successive call."""
+
+    def __init__(self, models):
+        self._models = list(models)
+        self.calls = 0
+        self.last_embedding_model = None
+        self.last_embedding_models: list[str] = []
+
+    async def generate_embeddings(self, texts):
+        model = self._models[min(self.calls, len(self._models) - 1)]
+        self.calls += 1
+        self.last_embedding_model = model
+        self.last_embedding_models = [model] * len(texts)
+        return [[0.1] * 4 for _ in texts]
+
+    async def generate_embedding(self, text):
+        return (await self.generate_embeddings([text]))[0]
+
+
+class TestEmbedderBatchModelTracking:
+    async def test_batch_records_the_single_model_used(self, monkeypatch):
+        monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+        embedder = Embedder(router=_ModelTrackingRouter(["model-a"]))
+
+        await embedder.embed_batch(["a", "b"], batch_size=1)
+
+        assert embedder.model_name == "model-a"
+
+    async def test_batch_rejects_mid_batch_model_change(self, monkeypatch):
+        monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+        embedder = Embedder(router=_ModelTrackingRouter(["model-a", "model-b"]))
+
+        with pytest.raises(EmbeddingDimensionMismatchError, match="multiple models"):
+            await embedder.embed_batch(["a", "b"], batch_size=1)
+
+    async def test_fallback_rejects_mid_batch_model_change(self, monkeypatch):
+        monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+        embedder = Embedder(router=_ModelTrackingRouter(["model-a", "model-b"]))
+
+        with pytest.raises(EmbeddingDimensionMismatchError, match="multiple models"):
+            await embedder._embed_with_fallback(["a", "b"])
+
