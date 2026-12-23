@@ -17,12 +17,15 @@ from src.core.pipeline.models import PipelineResult
 from src.core.storage.interface import StorageAdapter
 from src.database.models import KnowledgeObject as KnowledgeObjectModel
 from src.ingestion.textbook import (
+    derive_topic_from_unit,
     extract_heading,
     extract_page_number,
     extract_pdf_pages,
     extract_section_subtopic,
+    extract_topic,
     extract_unit,
 )
+from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
 
 if TYPE_CHECKING:
@@ -167,9 +170,7 @@ class PipelineOrchestrator:
             for page in pages:
                 page_chunks = _chunk_text(page["text"], ko_id)
                 for c in page_chunks:
-                    c["page_number"] = extract_page_number(
-                        page["text"], page["pdf_page"], grade
-                    )
+                    c["page_number"] = extract_page_number(page["text"], page["pdf_page"], grade)
                     c["pdf_page"] = page["pdf_page"]
                     c["source_file"] = source_file
                     chunks.append(c)
@@ -216,35 +217,70 @@ class PipelineOrchestrator:
 
         ko_meta = await self._load_ko_metadata(ko_id)
 
+        # Chunks arrive in document order. A heading only appears in the chunk
+        # that contains it, so carry the running unit/section/topic forward to
+        # the following body chunks (the legacy ingest script does the same
+        # with its current_unit/current_section state).
+        current_unit = ""
+        current_section = ""
+        current_subtopic = ""
+        current_topic = ""
         for c in chunks:
-            if not c.get("unit"):
-                c["unit"] = extract_unit(c["text"])
-            if not c.get("heading"):
-                c["heading"] = extract_heading(c["text"])
-            if not c.get("section") or not c.get("subtopic"):
-                sec, sub = extract_section_subtopic(c["text"])
-                c["section"] = c.get("section") or sec
-                c["subtopic"] = c.get("subtopic") or sub
+            text = c["text"]
+            found_unit = c.get("unit") or extract_unit(text)
+            if found_unit and found_unit != current_unit:
+                # A new unit heading starts a new scope: the previous unit's
+                # section/subtopic/topic must not leak into it, otherwise the
+                # topic stays pinned to the old unit forever.
+                current_unit = found_unit
+                current_section = ""
+                current_subtopic = ""
+                current_topic = ""
+            unit = found_unit or current_unit
+            sec, sub = extract_section_subtopic(text)
+            if sec:
+                # A new section heading starts a new scope: the previous
+                # section's subtopic and topic must not leak into it. Clearing
+                # the topic lets it be re-derived from the new heading, or fall
+                # back to the unit when the heading is rejected as prose.
+                current_subtopic = ""
+                current_topic = ""
+            section = c.get("section") or sec or current_section
+            subtopic = c.get("subtopic") or sub or current_subtopic
+            topic = c.get("topic") or extract_topic(text) or current_topic
+            c["unit"] = unit
+            c["heading"] = c.get("heading") or extract_heading(text)
+            c["section"] = section
+            c["subtopic"] = subtopic
+            c["topic"] = topic
+            current_unit, current_section = unit, section
+            current_subtopic, current_topic = subtopic, topic
 
-        metadatas = [
-            {
-                "knowledge_object_id": c["knowledge_object_id"],
-                "chunk_index": i,
-                "heading": c.get("heading", ""),
-                "topic": ko_meta.get("topic", c.get("topic", "")),
-                "subject": ko_meta.get("subject", c.get("subject", "")),
-                "grade_level": ko_meta.get("grade_level", c.get("grade_level", 0)),
-                "unit": ko_meta.get("unit", c.get("unit", "")),
-                "section": c.get("section", ""),
-                "subtopic": c.get("subtopic", ""),
-                "source_type": ko_meta.get("source_type", c.get("source_type", "")),
-                "source_file": c.get("source_file") or ko_meta.get("source_file", ""),
-                "page_number": c.get("page_number") or 0,
-                # KMAS layer; empty for legacy/global curriculum chunks.
-                "layer": ko_meta.get("layer", c.get("layer", "")),
-            }
-            for i, c in enumerate(chunks)
-        ]
+        metadatas = []
+        for i, c in enumerate(chunks):
+            unit = ko_meta.get("unit") or c.get("unit", "")
+            metadatas.append(
+                {
+                    "knowledge_object_id": c["knowledge_object_id"],
+                    "chunk_index": i,
+                    "heading": c.get("heading", ""),
+                    # KO-level topic wins; otherwise fall back to the chunk's
+                    # section heading, then to the unit name.
+                    "topic": normalize_topic(
+                        ko_meta.get("topic") or c.get("topic") or derive_topic_from_unit(unit)
+                    ),
+                    "subject": ko_meta.get("subject") or c.get("subject", ""),
+                    "grade_level": ko_meta.get("grade_level") or c.get("grade_level", 0),
+                    "unit": unit,
+                    "section": c.get("section", ""),
+                    "subtopic": c.get("subtopic", ""),
+                    "source_type": ko_meta.get("source_type") or c.get("source_type", ""),
+                    "source_file": c.get("source_file") or ko_meta.get("source_file", ""),
+                    "page_number": c.get("page_number") or 0,
+                    # KMAS layer; empty for legacy/global curriculum chunks.
+                    "layer": ko_meta.get("layer") or c.get("layer", ""),
+                }
+            )
 
         embeddings = await self._embedder.embed_batch(texts)
         await self._vector_store.add_documents(texts, embeddings, metadatas, chunk_ids)

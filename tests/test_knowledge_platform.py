@@ -460,9 +460,7 @@ class TestWorkspaceSeedAPI:
         app = self._app(session_factory, monkeypatch)
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.post(
-                "/api/v1/workspaces/seed/00000000-0000-0000-0000-000000009999"
-            )
+            resp = await client.post("/api/v1/workspaces/seed/00000000-0000-0000-0000-000000009999")
             assert resp.status_code == 404
 
     async def test_seed_class_group_creates_workspace_and_lists_for_teacher(
@@ -785,9 +783,7 @@ class TestKnowledgeAPI:
         from src.database.models import KnowledgeObject as KnowledgeObjectModel
 
         async with sf() as db:
-            rows = (
-                (await db.execute(select(KnowledgeObjectModel))).scalars().all()
-            )
+            rows = (await db.execute(select(KnowledgeObjectModel))).scalars().all()
             assert rows != []
             assert all(r.deleted_at is not None for r in rows)
 
@@ -871,9 +867,7 @@ class TestKnowledgeAPI:
             await db.refresh(teacher)
 
         ws_service = WorkspaceService(sf)
-        ws = await ws_service.create(
-            NewWorkspace(name="Locked"), created_by=str(teacher.id)
-        )
+        ws = await ws_service.create(NewWorkspace(name="Locked"), created_by=str(teacher.id))
 
         stranger = User(role=UserRole.teacher)
         async with sf() as db:
@@ -912,9 +906,7 @@ class TestKnowledgeAPI:
             await db.refresh(teacher)
 
         ws_service = WorkspaceService(sf)
-        ws = await ws_service.create(
-            NewWorkspace(name="Open"), created_by=str(teacher.id)
-        )
+        ws = await ws_service.create(NewWorkspace(name="Open"), created_by=str(teacher.id))
 
         async def _member():
             return teacher
@@ -1364,6 +1356,205 @@ class TestPipeline:
         assert all(m["source_file"] == "doc.pdf" for m in metas)
         assert any("Unit 3" in m["unit"] for m in metas)
         assert any("Biochemical" in m["heading"] for m in metas)
+
+    async def test_chunks_carry_topic_from_section_heading(self, pipeline, tmp_path):
+        ws_id = "00000000-0000-0000-0000-000000000001"
+        owner_id = "00000000-0000-0000-0000-000000000002"
+
+        ko, _ = await pipeline._registry.register(
+            NewKnowledgeObject(
+                workspace_id=ws_id,
+                owner_id=owner_id,
+                title="doc.pdf",
+                content_type="application/pdf",
+                metadata={"grade_level": 10},
+            )
+        )
+
+        file_path = tmp_path / "doc.pdf"
+        file_path.write_bytes(b"PDF not actually parsed; extraction is mocked")
+
+        with patch(
+            "src.core.pipeline.service.extract_pdf_pages",
+            return_value=[
+                {
+                    "text": "3.1 Carbohydrates\n\nGlucose is a simple sugar.\n\n7",
+                    "pdf_page": 1,
+                }
+            ],
+        ):
+            result = await pipeline.run(ko.id, file_path)
+
+        assert result.success is True
+        metas = pipeline._vector_store.add_documents.call_args.args[2]
+        # The heading appears in one chunk only; every content chunk must carry
+        # the running topic, otherwise topic-filtered retrieval returns just the
+        # heading chunk.
+        assert metas
+        assert all(m["topic"] == "carbohydrates" for m in metas)
+
+    async def test_chunks_fall_back_to_unit_for_topic(self, pipeline, tmp_path):
+        ws_id = "00000000-0000-0000-0000-000000000001"
+        owner_id = "00000000-0000-0000-0000-000000000002"
+
+        ko, _ = await pipeline._registry.register(
+            NewKnowledgeObject(
+                workspace_id=ws_id,
+                owner_id=owner_id,
+                title="doc.pdf",
+                content_type="application/pdf",
+                metadata={"grade_level": 10},
+            )
+        )
+
+        file_path = tmp_path / "doc.pdf"
+        file_path.write_bytes(b"PDF not actually parsed; extraction is mocked")
+
+        with patch(
+            "src.core.pipeline.service.extract_pdf_pages",
+            return_value=[
+                {"text": "Unit 3: Biochemical Molecules", "pdf_page": 1},
+            ],
+        ):
+            result = await pipeline.run(ko.id, file_path)
+
+        assert result.success is True
+        metas = pipeline._vector_store.add_documents.call_args.args[2]
+        assert any(m["topic"] == "biochemical molecules" for m in metas)
+
+    async def test_ko_topic_overrides_chunk_topic(self, pipeline, tmp_path):
+        ws_id = "00000000-0000-0000-0000-000000000001"
+        owner_id = "00000000-0000-0000-0000-000000000002"
+
+        ko, _ = await pipeline._registry.register(
+            NewKnowledgeObject(
+                workspace_id=ws_id,
+                owner_id=owner_id,
+                title="doc.pdf",
+                content_type="application/pdf",
+                metadata={"grade_level": 10, "topic": "Cells"},
+            )
+        )
+
+        file_path = tmp_path / "doc.pdf"
+        file_path.write_bytes(b"PDF not actually parsed; extraction is mocked")
+
+        with patch(
+            "src.core.pipeline.service.extract_pdf_pages",
+            return_value=[
+                {
+                    "text": "3.1 Carbohydrates\n\nGlucose is a simple sugar.",
+                    "pdf_page": 1,
+                }
+            ],
+        ):
+            result = await pipeline.run(ko.id, file_path)
+
+        assert result.success is True
+        metas = pipeline._vector_store.add_documents.call_args.args[2]
+        assert metas
+        assert all(m["topic"] == "cells" for m in metas)
+
+    async def test_unit_change_resets_running_topic_state(self, pipeline, tmp_path):
+        ws_id = "00000000-0000-0000-0000-000000000001"
+        owner_id = "00000000-0000-0000-0000-000000000002"
+
+        ko, _ = await pipeline._registry.register(
+            NewKnowledgeObject(
+                workspace_id=ws_id,
+                owner_id=owner_id,
+                title="doc.pdf",
+                content_type="application/pdf",
+                metadata={"grade_level": 10},
+            )
+        )
+
+        file_path = tmp_path / "doc.pdf"
+        file_path.write_bytes(b"PDF not actually parsed; extraction is mocked")
+
+        page_text = "\n\n".join(
+            [
+                "Unit 3: Biochemical Molecules",
+                "3.1 Carbohydrates",
+                "Glucose is a simple sugar.",
+                "Unit 4: Genetics",
+                "Introduction to heredity.",
+                "4.1 DNA Structure",
+                "DNA carries genetic information.",
+            ]
+        )
+        with patch(
+            "src.core.pipeline.service.extract_pdf_pages",
+            return_value=[{"text": page_text, "pdf_page": 1}],
+        ):
+            result = await pipeline.run(ko.id, file_path)
+
+        assert result.success is True
+        metas = pipeline._vector_store.add_documents.call_args.args[2]
+        # One metadata entry per paragraph, in document order.
+        assert len(metas) == 7
+        assert metas[1]["topic"] == "carbohydrates"
+        assert metas[2]["topic"] == "carbohydrates"
+        # A new unit must not inherit the previous unit's section or topic.
+        assert metas[3]["topic"] == "genetics"
+        assert metas[3]["section"] == ""
+        assert metas[4]["topic"] == "genetics"
+        assert metas[4]["section"] == ""
+        # The new unit's own section still takes over once it appears.
+        assert metas[5]["topic"] == "dna structure"
+        assert metas[6]["topic"] == "dna structure"
+
+    async def test_section_change_resets_running_subtopic_and_topic(self, pipeline, tmp_path):
+        ws_id = "00000000-0000-0000-0000-000000000001"
+        owner_id = "00000000-0000-0000-0000-000000000002"
+
+        ko, _ = await pipeline._registry.register(
+            NewKnowledgeObject(
+                workspace_id=ws_id,
+                owner_id=owner_id,
+                title="doc.pdf",
+                content_type="application/pdf",
+                metadata={"grade_level": 10},
+            )
+        )
+
+        file_path = tmp_path / "doc.pdf"
+        file_path.write_bytes(b"PDF not actually parsed; extraction is mocked")
+
+        page_text = "\n\n".join(
+            [
+                "Unit 3: Biochemical Molecules",
+                "3.1 Carbohydrates",
+                "3.1.1 Monosaccharides",
+                "Glucose monomers.",
+                "3.2 Lipids",
+                "Fatty acids.",
+                "3.3 The chemistry of lipids",
+                "More content.",
+            ]
+        )
+        with patch(
+            "src.core.pipeline.service.extract_pdf_pages",
+            return_value=[{"text": page_text, "pdf_page": 1}],
+        ):
+            result = await pipeline.run(ko.id, file_path)
+
+        assert result.success is True
+        metas = pipeline._vector_store.add_documents.call_args.args[2]
+        assert len(metas) == 8
+        # The subtopic belongs to section 3.1 only.
+        assert metas[2]["subtopic"] == "3.1.1 Monosaccharides"
+        assert metas[3]["subtopic"] == "3.1.1 Monosaccharides"
+        # A new section heading clears the previous section's subtopic and
+        # topic instead of leaking them into 3.2.
+        assert metas[4]["subtopic"] == ""
+        assert metas[5]["subtopic"] == ""
+        assert metas[4]["topic"] == "lipids"
+        assert metas[5]["topic"] == "lipids"
+        # Even when the new heading is rejected as prose, the topic falls back
+        # to the unit rather than staying pinned to the old section.
+        assert metas[6]["topic"] == "biochemical molecules"
+        assert metas[7]["topic"] == "biochemical molecules"
 
     async def test_non_pdf_chunks_no_page_number(self, pipeline, tmp_path):
         ws_id = "00000000-0000-0000-0000-000000000001"

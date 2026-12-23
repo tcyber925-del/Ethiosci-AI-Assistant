@@ -5,11 +5,13 @@ All retrieval-adjacent code goes through this interface, so the vector store
 backend can be swapped without touching agents or ingestion.
 """
 
+import asyncio
 from typing import Optional
 
 import structlog
 
 from src.rag.embedder import Embedder
+from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
 from src.retrieval.bm25 import BM25Index, get_bm25_index
 from src.retrieval.reranker import Reranker
@@ -36,7 +38,7 @@ class RetrievalFilter:
         subject: Optional[str] = None,
     ):
         self.grade_level = grade_level
-        self.topic = topic
+        self.topic = normalize_topic(topic) or None
         self.unit = unit
         self.source_type = source_type
         self.language = language
@@ -108,6 +110,7 @@ class VectorStoreAdapter:
         grade_level = filter_obj.grade_level if filter_obj else None
         source_type = filter_obj.source_type if filter_obj else None
         subject = filter_obj.subject if filter_obj else None
+        topic = filter_obj.topic if filter_obj else None
 
         fetch_k = max(n_results * 2, 10)
 
@@ -127,7 +130,7 @@ class VectorStoreAdapter:
                 )
 
         bm25_results = await self._bm25_search_raw(
-            query, fetch_k, grade_level, source_type, subject
+            query, fetch_k, grade_level, source_type, subject, topic
         )
 
         merged = self._merge_results(dense_results, bm25_results)
@@ -204,6 +207,10 @@ class VectorStoreAdapter:
             )
         return retrieved
 
+    async def _store_fingerprint(self) -> str:
+        """Signature of the backing store, compared against the BM25 pickle stamp."""
+        return await self.vector_store._get_pg().fingerprint()
+
     async def _bm25_search_raw(
         self,
         query: str,
@@ -211,40 +218,60 @@ class VectorStoreAdapter:
         grade_level: Optional[int] = None,
         source_type: Optional[str] = None,
         subject: Optional[str] = None,
+        topic: Optional[str] = None,
     ) -> list[dict]:
         """BM25 search returning raw dicts for merging."""
-        if not self.bm25_index.exists():
+        try:
+            stamp = await self._store_fingerprint()
+        except Exception:
+            # A fingerprint failure must not take down hybrid search: the dense
+            # results are still usable, so degrade to "no BM25 results".
+            logger.exception("bm25_fingerprint_failed")
+            return []
+        # The BM25 index is a process-wide singleton: hold its lock across the
+        # freshness check, any rebuild, the search and the metadata read so a
+        # concurrent request never sees it cleared or half-built.
+        async with self.bm25_index.rebuild_lock():
+            if not self.bm25_index.exists() or await asyncio.to_thread(
+                self.bm25_index.is_stale, stamp
+            ):
+                try:
+                    await self.build_bm25_index(stamp=stamp)
+                except Exception:
+                    logger.exception("bm25_lazy_build_failed")
+                # Never answer from an index that no longer matches the store: a
+                # failed rebuild must not resurrect deleted chunks.
+                if not self.bm25_index.exists() or await asyncio.to_thread(
+                    self.bm25_index.is_stale, stamp
+                ):
+                    return []
+
             try:
-                await self.build_bm25_index()
+                bm25_results = await asyncio.to_thread(
+                    self.bm25_index.search,
+                    query,
+                    n_results,
+                    grade_level,
+                    source_type,
+                    subject,
+                    topic,
+                )
             except Exception:
-                logger.exception("bm25_lazy_build_failed")
-            if not self.bm25_index.exists():
+                logger.exception("bm25_search_failed")
                 return []
 
-        try:
-            bm25_results = self.bm25_index.search(
-                query,
-                n_results=n_results,
-                grade_level=grade_level,
-                source_type=source_type,
-                subject=subject,
-            )
-        except Exception:
-            logger.exception("bm25_search_failed")
-            return []
-
-        retrieved = []
-        for r in bm25_results:
-            doc_text = self.bm25_index.get_document_text(r["index"])
-            retrieved.append(
-                {
-                    "content": doc_text,
-                    "metadata": r.get("metadata", {}),
-                    "bm25_score": r["score"],
-                    "doc_id": r["doc_id"],
-                }
-            )
-        return retrieved
+            retrieved = []
+            for r in bm25_results:
+                doc_text = self.bm25_index.get_document_text(r["index"])
+                retrieved.append(
+                    {
+                        "content": doc_text,
+                        "metadata": r.get("metadata", {}),
+                        "bm25_score": r["score"],
+                        "doc_id": r["doc_id"],
+                    }
+                )
+            return retrieved
 
     def _merge_results(
         self,
@@ -340,18 +367,25 @@ class VectorStoreAdapter:
     async def count(self) -> int:
         return await self.vector_store.count()
 
-    async def build_bm25_index(self):
+    async def build_bm25_index(self, stamp: Optional[str] = None):
         """Build BM25 index from all documents in the pgvector store."""
+        if stamp is None:
+            stamp = await self._store_fingerprint()
+
         all_docs = await self.vector_store._get_pg().get_all()
 
+        # Clear first: an emptied store must not keep serving the old pickle.
+        await asyncio.to_thread(self.bm25_index.clear)
         if not all_docs["documents"]:
             logger.warning("bm25_build_no_documents")
             return
 
-        self.bm25_index.clear()
-        self.bm25_index.build(
+        # Tokenizing and building BM25Okapi is CPU work; keep it off the loop.
+        await asyncio.to_thread(
+            self.bm25_index.build,
             documents=all_docs["documents"],
             ids=all_docs["ids"],
             metadatas=all_docs["metadatas"],
+            stamp=stamp,
         )
-        logger.info("bm25_built_from_store", count=len(all_docs["documents"]))
+        logger.info("bm25_built_from_store", count=len(all_docs["documents"]), stamp=stamp)
