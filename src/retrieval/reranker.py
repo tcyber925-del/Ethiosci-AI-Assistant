@@ -24,6 +24,9 @@ BACKEND_JINA = "jina"
 BACKEND_NONE = "none"
 
 _cross_encoder_model = None
+# A failed import or model load is not retried: otherwise a broken install
+# logs an error and pays the import cost on every retrieval.
+_cross_encoder_failed = False
 
 
 def cross_encoder_available() -> bool:
@@ -37,30 +40,43 @@ def cross_encoder_available() -> bool:
 
 
 def resolve_reranker_backend() -> str:
-    """Return the effective reranker backend: cross_encoder, jina, or none."""
+    """Reranker backend available to the sync ``Reranker`` (adapter path).
+
+    The hosted Jina reranker is async and lives in ``RetrievalGateway``, so it
+    is reported separately by :func:`log_reranker_backend` rather than claimed
+    here where it would never run.
+    """
     if not settings.enable_reranker:
         return BACKEND_NONE
     if cross_encoder_available():
         return BACKEND_CROSS_ENCODER
-    if settings.jina_api_key:
+    return BACKEND_NONE
+
+
+def gateway_reranker_backend() -> str:
+    """Reranker backend available to the async ``RetrievalGateway`` path."""
+    if settings.enable_reranker and settings.jina_api_key:
         return BACKEND_JINA
     return BACKEND_NONE
 
 
 def log_reranker_backend() -> str:
-    """Log which reranker (if any) is active at startup.
+    """Log which rerankers (if any) are active at startup.
 
-    Warns when reranking is enabled but no backend can run, so operators do not
-    mistake dense/BM25 fusion for cross-encoder reranking.
+    Reports the adapter and gateway paths separately, so operators do not
+    mistake dense/BM25 fusion for cross-encoder reranking (or assume the
+    adapter can use the hosted Jina reranker, which only the gateway calls).
     """
     backend = resolve_reranker_backend()
+    gateway_backend = gateway_reranker_backend()
     fields = {
         "backend": backend,
+        "gateway_backend": gateway_backend,
         "enabled": settings.enable_reranker,
         "cross_encoder_available": cross_encoder_available(),
         "jina_configured": bool(settings.jina_api_key),
     }
-    if backend == BACKEND_NONE and settings.enable_reranker:
+    if backend == BACKEND_NONE and gateway_backend == BACKEND_NONE and settings.enable_reranker:
         logger.warning("reranker_backend", **fields)
     else:
         logger.info("reranker_backend", **fields)
@@ -68,12 +84,13 @@ def log_reranker_backend() -> str:
 
 
 def _get_or_create_cross_encoder(model_name: str = DEFAULT_RERANKER_MODEL):
-    global _cross_encoder_model
+    global _cross_encoder_model, _cross_encoder_failed
     if not settings.enable_reranker:
-        logger.info("reranker_disabled_by_config")
+        logger.debug("reranker_disabled_by_config")
         return None
-    if _cross_encoder_model is None:
+    if _cross_encoder_model is None and not _cross_encoder_failed:
         if not cross_encoder_available():
+            _cross_encoder_failed = True
             logger.warning(
                 "reranker_cross_encoder_unavailable",
                 reason="sentence_transformers is not installed",
@@ -90,11 +107,14 @@ def _get_or_create_cross_encoder(model_name: str = DEFAULT_RERANKER_MODEL):
                 backend=BACKEND_CROSS_ENCODER,
             )
         except ImportError:
+            _cross_encoder_failed = True
             logger.warning(
                 "reranker_cross_encoder_unavailable",
                 reason="sentence_transformers import failed",
+                fallback=BACKEND_JINA if settings.jina_api_key else BACKEND_NONE,
             )
         except Exception as e:
+            _cross_encoder_failed = True
             logger.error("reranker_model_load_error", error=str(e))
     return _cross_encoder_model
 
@@ -132,7 +152,7 @@ class Reranker:
 
         model = self._get_model()
         if model is None:
-            logger.info(
+            logger.debug(
                 "reranker_skipped",
                 reason="no_cross_encoder_model",
                 input_count=len(passages),
