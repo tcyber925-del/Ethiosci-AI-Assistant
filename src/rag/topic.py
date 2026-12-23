@@ -25,3 +25,20 @@ def normalize_topic(topic: str | None) -> str:
     text = _PREFIX_RE.sub("", str(topic).strip())
     text = re.sub(r"\s+", " ", text).strip(" .:-")
     return text.casefold()
+
+
+def normalize_metadata_topic(metadata: dict | None) -> dict:
+    """Return a copy of ``metadata`` with its ``topic`` canonicalized.
+
+    Legacy ingestion stored raw heading labels (``"3.1 Carbohydrates"``,
+    ``"Biochemical Molecules"``) while retrieval filters on normalized labels
+    (``"carbohydrates"``), so the two never matched. Ingestion and the backfill
+    script both funnel metadata through this helper to keep stored values in
+    the same shape as query values. Missing or empty topics are left untouched
+    and the input mapping is never mutated.
+    """
+    normalized = dict(metadata or {})
+    topic = normalized.get("topic")
+    if topic:
+        normalized["topic"] = normalize_topic(topic)
+    return normalized

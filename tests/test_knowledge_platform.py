@@ -1424,6 +1424,55 @@ class TestPipeline:
         assert metas
         assert all(m["topic"] == "cells" for m in metas)
 
+    async def test_unit_change_resets_running_topic_state(self, pipeline, tmp_path):
+        ws_id = "00000000-0000-0000-0000-000000000001"
+        owner_id = "00000000-0000-0000-0000-000000000002"
+
+        ko, _ = await pipeline._registry.register(
+            NewKnowledgeObject(
+                workspace_id=ws_id,
+                owner_id=owner_id,
+                title="doc.pdf",
+                content_type="application/pdf",
+                metadata={"grade_level": 10},
+            )
+        )
+
+        file_path = tmp_path / "doc.pdf"
+        file_path.write_bytes(b"PDF not actually parsed; extraction is mocked")
+
+        page_text = "\n\n".join(
+            [
+                "Unit 3: Biochemical Molecules",
+                "3.1 Carbohydrates",
+                "Glucose is a simple sugar.",
+                "Unit 4: Genetics",
+                "Introduction to heredity.",
+                "4.1 DNA Structure",
+                "DNA carries genetic information.",
+            ]
+        )
+        with patch(
+            "src.core.pipeline.service.extract_pdf_pages",
+            return_value=[{"text": page_text, "pdf_page": 1}],
+        ):
+            result = await pipeline.run(ko.id, file_path)
+
+        assert result.success is True
+        metas = pipeline._vector_store.add_documents.call_args.args[2]
+        # One metadata entry per paragraph, in document order.
+        assert len(metas) == 7
+        assert metas[1]["topic"] == "carbohydrates"
+        assert metas[2]["topic"] == "carbohydrates"
+        # A new unit must not inherit the previous unit's section or topic.
+        assert metas[3]["topic"] == "genetics"
+        assert metas[3]["section"] == ""
+        assert metas[4]["topic"] == "genetics"
+        assert metas[4]["section"] == ""
+        # The new unit's own section still takes over once it appears.
+        assert metas[5]["topic"] == "dna structure"
+        assert metas[6]["topic"] == "dna structure"
+
     async def test_non_pdf_chunks_no_page_number(self, pipeline, tmp_path):
         ws_id = "00000000-0000-0000-0000-000000000001"
         owner_id = "00000000-0000-0000-0000-000000000002"

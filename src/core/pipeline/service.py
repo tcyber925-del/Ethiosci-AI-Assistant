@@ -227,7 +227,16 @@ class PipelineOrchestrator:
         current_topic = ""
         for c in chunks:
             text = c["text"]
-            unit = c.get("unit") or extract_unit(text) or current_unit
+            found_unit = c.get("unit") or extract_unit(text)
+            if found_unit and found_unit != current_unit:
+                # A new unit heading starts a new scope: the previous unit's
+                # section/subtopic/topic must not leak into it, otherwise the
+                # topic stays pinned to the old unit forever.
+                current_unit = found_unit
+                current_section = ""
+                current_subtopic = ""
+                current_topic = ""
+            unit = found_unit or current_unit
             sec, sub = extract_section_subtopic(text)
             section = c.get("section") or sec or current_section
             subtopic = c.get("subtopic") or sub or current_subtopic

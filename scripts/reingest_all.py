@@ -12,6 +12,7 @@ sys.path.insert(0, "/app")
 os.environ["PYTHONUNBUFFERED"] = "1"
 
 import scripts.ingest_curriculum as ic
+from src.rag.topic import normalize_topic
 
 OCR_JSON = "/tmp/grade10_ocr.json"
 GRADE10_FILE = "grade 10-biology_kehulumcom_d02c.pdf"
@@ -69,7 +70,7 @@ async def main():
             "grade_level": g, "source_type": source_type,
             "source_file": filename, "unit": c.get("unit","") or "",
             "section": c.get("section","") or "", "subtopic": c.get("subtopic","") or "",
-            "topic": c.get("topic","") or "",
+            "topic": normalize_topic(c.get("topic","")),
             "heading": c.get("heading","") or c["text"][:80],
             "page_number": c.get("page_number",0) or 0, "chunk_index": i,
         } for i, c in enumerate(chunks)]
@@ -112,7 +113,7 @@ async def main():
             "grade_level": 10, "source_type": "student_textbook",
             "source_file": GRADE10_FILE, "unit": c.get("unit","") or "",
             "section": c.get("section","") or "", "subtopic": c.get("subtopic","") or "",
-            "topic": c.get("topic","") or "",
+            "topic": normalize_topic(c.get("topic","")),
             "heading": c.get("heading","") or c["text"][:80],
             "page_number": c.get("page_number",0) or 0, "chunk_index": i,
         } for i, c in enumerate(chunks)]

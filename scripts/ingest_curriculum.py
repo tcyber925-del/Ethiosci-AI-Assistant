@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from src.config import settings
 from src.rag.embedder import Embedder
+from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
 
 TEXTBOOKS_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "textbooks")
@@ -890,7 +891,9 @@ async def process_file(
                 "unit": chunk.get("unit", "") or "",
                 "section": chunk.get("section", "") or "",
                 "subtopic": chunk.get("subtopic", "") or "",
-                "topic": chunk.get("topic", "") or _derive_topic_from_unit(chunk.get("unit", "")),
+                "topic": normalize_topic(
+                    chunk.get("topic", "") or _derive_topic_from_unit(chunk.get("unit", ""))
+                ),
                 "heading": chunk.get("heading", "") or chunk["text"][:80],
                 "page_number": chunk.get("page_number", 0) or 0,
                 "chunk_index": i,
