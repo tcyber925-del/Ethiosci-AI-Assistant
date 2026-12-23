@@ -1,7 +1,7 @@
 """BM25 sparse retrieval module for hybrid search.
 
-Maintains a parallel BM25 index over the same text chunks stored in ChromaDB.
-Persisted to disk via pickle for fast reload.
+Maintains a parallel BM25 index over the same text chunks stored in the
+pgvector-backed VectorStore. Persisted to disk via pickle for fast reload.
 """
 
 import asyncio

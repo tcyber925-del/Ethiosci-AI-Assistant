@@ -53,7 +53,6 @@ class TestLazyBm25Build:
             "ids": ["1", "2"],
         }
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = pg
 
         adapter = _make_adapter(vector_store, tmp_index)
@@ -65,7 +64,6 @@ class TestLazyBm25Build:
 
     async def test_build_failure_degrades_to_empty(self, tmp_index):
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = _pg_store()
 
         adapter = _make_adapter(vector_store, tmp_index)
@@ -78,7 +76,6 @@ class TestLazyBm25Build:
 
     async def test_skips_rebuild_when_index_exists(self, tmp_index):
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = _pg_store("fp-1")
 
         adapter = _make_adapter(vector_store, tmp_index)
@@ -126,7 +123,6 @@ class TestStaleIndexInvalidation:
         pg = self._mutable_pg(documents, metadatas, ids)
 
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = pg
         vector_store.query = AsyncMock(
             return_value={"documents": [], "metadatas": [], "distances": [], "ids": []}
@@ -153,7 +149,6 @@ class TestStaleIndexInvalidation:
         pg = self._mutable_pg(documents, metadatas, ids)
 
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = pg
         vector_store.query = AsyncMock(
             return_value={"documents": [], "metadatas": [], "distances": [], "ids": []}
@@ -193,7 +188,6 @@ class TestHybridSearchDegradation:
         pg = _pg_store()
         pg.fingerprint.side_effect = RuntimeError("db down")
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = pg
         vector_store.query = AsyncMock(
             return_value={
@@ -263,7 +257,6 @@ class TestHybridSearchDegradation:
             "ids": ["1", "2"],
         }
         vector_store = MagicMock()
-        vector_store._use_pgvector = True
         vector_store._get_pg.return_value = pg
         vector_store.query = AsyncMock(
             return_value={"documents": [], "metadatas": [], "distances": [], "ids": []}

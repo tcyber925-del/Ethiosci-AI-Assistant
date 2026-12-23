@@ -40,10 +40,10 @@ def _parse_metadata(raw) -> dict:
 
 
 class PGVectorStore:
-    """PostgreSQL pgvector-backed vector store.
+    """PostgreSQL pgvector-backed vector store for curriculum retrieval.
 
-    Implements the same interface as ChromaDB VectorStore so it can be
-    swapped transparently. Uses cosine distance (<=>) for similarity search.
+    This is the sole vector backend behind ``VectorStore`` and
+    ``VectorStoreAdapter``. Uses cosine distance (<=>) for similarity search.
     """
 
     def __init__(self, collection_name: str = None):
@@ -116,7 +116,7 @@ class PGVectorStore:
         wheres = ["1=1"]
         params = {"query_vec": emb_str, "limit": n_results}
         if where:
-            # to_chroma_where() returns either a single filter dict or
+            # to_metadata_filter() returns either a single filter dict or
             # {"$and": [filter, ...]} when multiple filters are combined.
             conditions = where.get("$and") if set(where.keys()) == {"$and"} else [where]
             for cond in conditions:
@@ -238,6 +238,3 @@ class PGVectorStore:
         except RuntimeError:
             pass
         return asyncio.run(self.count_async())
-
-    def _get_collection(self):
-        return None

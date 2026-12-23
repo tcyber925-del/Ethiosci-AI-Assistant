@@ -1,0 +1,82 @@
+{
+  "description": "Fixed retrieval queries with expected curriculum source ids. The source ids are vector-store embedding ids from the curriculum corpus snapshot in data/vectors_new/chroma.sqlite3. Every expected id must be retrieved in the top k for the gate to pass.",
+  "k": 5,
+  "cases": [
+    {
+      "id": "photosynthesis-g10",
+      "gold_id": "tutor-photosynthesis",
+      "query": "What is photosynthesis?",
+      "expected_source_ids": [
+        "g10_Biology Grade 10 ST (MT)(BOOK).pdf_54",
+        "g10_Biology Grade 10 ST (MT)(BOOK).pdf_59"
+      ]
+    },
+    {
+      "id": "mitosis-g11",
+      "gold_id": "tutor-mitosis",
+      "query": "Explain the process of mitosis.",
+      "expected_source_ids": [
+        "g11_grade-11-biology-new-curriculum--student-textbook-kehulumcom1759924577039e.pdf_156",
+        "g11_grade-11-biology-new-curriculum--student-textbook-kehulumcom1759924577039e.pdf_159"
+      ]
+    },
+    {
+      "id": "cell-theory-g9",
+      "gold_id": "tutor-cell-theory",
+      "query": "What is cell theory?",
+      "expected_source_ids": [
+        "g9_grade-9-biology-new-curriculum--student-textbook-kehulumcom17599334842417.pdf_64"
+      ]
+    },
+    {
+      "id": "dna-replication-g11",
+      "query": "How does DNA replication work?",
+      "expected_source_ids": [
+        "g11_grade-11-biology-new-curriculum--student-textbook-kehulumcom1759924577039e.pdf_152",
+        "g12_Grade_12_Biology_Textbook.pdf_216"
+      ]
+    },
+    {
+      "id": "natural-selection-g12",
+      "query": "What is natural selection?",
+      "expected_source_ids": [
+        "g12_Grade_12_Biology_Textbook.pdf_322",
+        "g12_Grade_12_Biology_Textbook.pdf_350"
+      ]
+    },
+    {
+      "id": "digestive-system-g10",
+      "query": "Describe the digestive system.",
+      "expected_source_ids": [
+        "g10_Biology Grade 10 ST (MT)(BOOK).pdf_133",
+        "g10_Biology Grade 10 ST (MT)(BOOK).pdf_134",
+        "g10_Biology Grade 10 ST (MT)(BOOK).pdf_192"
+      ]
+    },
+    {
+      "id": "enzymes-g11",
+      "query": "What are enzymes?",
+      "expected_source_ids": [
+        "g11_grade-11-biology-new-curriculum--student-textbook-kehulumcom1759924577039e.pdf_100",
+        "g11_grade-11-biology-new-curriculum--student-textbook-kehulumcom1759924577039e.pdf_141"
+      ]
+    },
+    {
+      "id": "meiosis-g10",
+      "query": "Explain meiosis.",
+      "expected_source_ids": [
+        "g10_Biology Grade 10 ST (MT)(BOOK).pdf_128",
+        "g10_Biology Grade 10 ST (MT)(BOOK).pdf_132",
+        "g11_grade-11-biology-new-curriculum--student-textbook-kehulumcom1759924577039e.pdf_165"
+      ]
+    },
+    {
+      "id": "ecosystem-g10",
+      "gold_id": "lesson-ecology",
+      "query": "What is an ecosystem?",
+      "expected_source_ids": [
+        "g10_Biology Grade 10 ST (MT)(BOOK).pdf_211"
+      ]
+    }
+  ]
+}

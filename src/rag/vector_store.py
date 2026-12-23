@@ -21,10 +21,6 @@ class VectorStore:
 
         return PGVectorStore(collection_name=self.collection_name)
 
-    @property
-    def _use_pgvector(self) -> bool:
-        return True
-
     def _get_pg(self):
         return self._pgvector
 
