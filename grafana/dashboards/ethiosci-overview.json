@@ -15,7 +15,12 @@
           "legendFormat": "rate"
         }
       ],
-      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 }
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      }
     },
     {
       "title": "Guardrail Invocations by Module",
@@ -27,7 +32,12 @@
           "legendFormat": "{{module}}"
         }
       ],
-      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 }
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      }
     },
     {
       "title": "Eval Scores",
@@ -39,7 +49,12 @@
           "legendFormat": "faithfulness"
         }
       ],
-      "gridPos": { "h": 6, "w": 4, "x": 12, "y": 0 }
+      "gridPos": {
+        "h": 6,
+        "w": 4,
+        "x": 12,
+        "y": 0
+      }
     },
     {
       "title": "Guardrail Duration",
@@ -55,7 +70,12 @@
           "legendFormat": "prompt_injection"
         }
       ],
-      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 6 }
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      }
     },
     {
       "title": "Health Status",
@@ -67,7 +87,213 @@
           "legendFormat": "{{module}}"
         }
       ],
-      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 6 }
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      }
+    },
+    {
+      "id": 10,
+      "title": "Embedding Space Mismatches (5m)",
+      "type": "stat",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "sum(increase(rag_embedding_space_mismatch[5m]))",
+          "legendFormat": "mismatches"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 12
+      }
+    },
+    {
+      "id": 11,
+      "title": "Topic Filter Fallbacks (15m)",
+      "type": "stat",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "sum(increase(rag_topic_filter_excluded_all[15m]))",
+          "legendFormat": "fallbacks"
+        }
+      ],
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 12
+      }
+    },
+    {
+      "id": 12,
+      "title": "Reranker Backend",
+      "type": "table",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "rag_reranker_backend",
+          "legendFormat": "{{backend}} / gateway={{gateway_backend}} / enabled={{enabled}}"
+        }
+      ],
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      }
+    },
+    {
+      "id": 13,
+      "title": "BM25 Rebuilds & Failures",
+      "type": "graph",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "sum(rate(rag_bm25_built_from_store[5m]))",
+          "legendFormat": "built"
+        },
+        {
+          "expr": "sum(rate(rag_bm25_build_no_documents[5m]))",
+          "legendFormat": "no_documents"
+        },
+        {
+          "expr": "sum(rate(rag_bm25_rebuild_failed[5m]))",
+          "legendFormat": "failed"
+        },
+        {
+          "expr": "sum(rate(rag_bm25_index_unreadable[5m]))",
+          "legendFormat": "unreadable"
+        },
+        {
+          "expr": "sum(rate(rag_bm25_index_not_found[5m]))",
+          "legendFormat": "not_found"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 18
+      }
+    },
+    {
+      "id": 14,
+      "title": "BM25 Rebuild Duration (ms)",
+      "type": "graph",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "rag_bm25_rebuild_duration_ms",
+          "legendFormat": "duration_ms"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 18
+      }
+    },
+    {
+      "id": 15,
+      "title": "Reranker Events",
+      "type": "graph",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "sum(rate(rag_reranker_skipped[5m]))",
+          "legendFormat": "skipped"
+        },
+        {
+          "expr": "sum(rate(rag_reranker_model_load_error[5m]))",
+          "legendFormat": "load_error"
+        },
+        {
+          "expr": "sum(rate(rag_reranker_failed_falling_back[5m]))",
+          "legendFormat": "fallback"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 26
+      }
+    },
+    {
+      "id": 16,
+      "title": "RAG Eval Gate (current vs baseline)",
+      "type": "gauge",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "rag_eval_recall_at_k",
+          "legendFormat": "recall@k"
+        },
+        {
+          "expr": "rag_eval_baseline_recall_at_k",
+          "legendFormat": "baseline recall@k"
+        },
+        {
+          "expr": "rag_eval_mrr",
+          "legendFormat": "MRR"
+        },
+        {
+          "expr": "rag_eval_baseline_mrr",
+          "legendFormat": "baseline MRR"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 26
+      }
+    },
+    {
+      "id": 17,
+      "title": "RAG Eval Gate Passed / Regressions",
+      "type": "stat",
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "expr": "rag_eval_passed",
+          "legendFormat": "passed"
+        },
+        {
+          "expr": "rag_eval_regressions",
+          "legendFormat": "regressions"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 26
+      }
     }
   ],
   "schemaVersion": 27

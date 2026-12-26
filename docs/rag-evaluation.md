@@ -92,6 +92,17 @@ ordering over a real curriculum snapshot. It cannot catch:
 For those, run the Ragas evaluation below against a live stack, or rebuild the
 snapshot and refresh the baseline as part of the ingestion change.
 
+## Observability and alerts
+
+`python -m evaluation.rag` records the gate result as Prometheus gauges
+(`rag_eval_recall_at_k`, `rag_eval_mrr`, `rag_eval_hit_rate`,
+`rag_eval_passed`, `rag_eval_regressions`) and compares them with the
+committed baseline (`rag_eval_baseline_recall_at_k`,
+`rag_eval_baseline_mrr`). The app publishes the committed baseline at startup
+so Grafana panels and alerts can report drops even before a gate report is
+present. See `docs/runbook.md` for the alert thresholds and the full RAG
+observability table.
+
 ## Ragas and the heuristic fallback
 
 `src/evaluation/ragas_test.py` measures faithfulness, answer relevancy, context

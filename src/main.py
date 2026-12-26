@@ -401,6 +401,9 @@ async def app_error_handler(request: Request, exc: AppError):
 async def embedding_mismatch_handler(request: Request, exc: EmbeddingDimensionMismatchError):
     # A provider/model switch without re-ingestion is a configuration problem,
     # not an internal error: return the actionable message the user can act on.
+    from src.observability.rag_metrics import record_embedding_space_mismatch
+
+    record_embedding_space_mismatch("http")
     logger.warning("embedding_space_mismatch", error=str(exc), path=str(request.url))
     return JSONResponse(
         status_code=409,
