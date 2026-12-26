@@ -641,6 +641,32 @@ class TestRetrievalGatewayPlan:
 
         assert results == []
 
+    async def test_workspace_search_without_plan_pushes_scope_into_query(self, monkeypatch):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from src.core.retrieval.gateway import RetrievalGateway
+
+        monkeypatch.setattr("src.config.settings.enable_reranker", False)
+        mock_embedder = AsyncMock()
+        mock_embedder.embed_text.return_value = [0.1] * 384
+        mock_vs = MagicMock()
+        mock_vs.query = AsyncMock(return_value=_vector_payload())
+        mock_registry = AsyncMock()
+        mock_registry.get.return_value = _knowledge_object("ko-1", workspace_id="ws-1")
+
+        gateway = RetrievalGateway(
+            embedder=mock_embedder,
+            vector_store=mock_vs,
+            registry=mock_registry,
+        )
+        results = await gateway.search(q="biology", workspace_id="ws-1", limit=10)
+
+        assert [r.ko_id for r in results] == ["ko-1"]
+        _, kwargs = mock_vs.query.call_args
+        # Ownership is pushed into SQL so other tenants' neighbors cannot
+        # crowd the candidate window before post-hydration filtering.
+        assert kwargs["where"] == {"workspace_id": {"$eq": "ws-1"}}
+
     async def test_plan_queries_layers_in_priority_order(self, monkeypatch):
         from unittest.mock import AsyncMock, MagicMock
 

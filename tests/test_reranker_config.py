@@ -1,9 +1,19 @@
 import sys
 import types
 
+import pytest
 from structlog.testing import capture_logs
 
 from src.config import settings
+
+
+@pytest.fixture(autouse=True)
+def _clear_reranker_cache():
+    from src.retrieval import reranker
+
+    reranker.reset_cross_encoder_cache()
+    yield
+    reranker.reset_cross_encoder_cache()
 
 
 class TestRerankerConfig:
@@ -11,8 +21,6 @@ class TestRerankerConfig:
         from src.retrieval import reranker
 
         monkeypatch.setattr(settings, "enable_reranker", False)
-        monkeypatch.setattr(reranker, "_cross_encoder_model", None)
-        monkeypatch.setattr(reranker, "_cross_encoder_failed", False)
         called = []
 
         fake_st = types.ModuleType("sentence_transformers")
@@ -26,8 +34,6 @@ class TestRerankerConfig:
         from src.retrieval import reranker
 
         monkeypatch.setattr(settings, "enable_reranker", True)
-        monkeypatch.setattr(reranker, "_cross_encoder_model", None)
-        monkeypatch.setattr(reranker, "_cross_encoder_failed", False)
 
         fake_st = types.ModuleType("sentence_transformers")
         fake = object()
@@ -40,6 +46,51 @@ class TestRerankerConfig:
         # The deployed image has no sentence-transformers/torch, so reranking is
         # opt-in instead of silently no-op'ing behind an enabled flag.
         assert settings.enable_reranker is False
+
+    def test_model_load_failure_is_retried_and_model_scoped(self, monkeypatch):
+        from src.retrieval import reranker
+
+        monkeypatch.setattr(settings, "enable_reranker", True)
+        calls = []
+
+        def make_model(name):
+            calls.append(name)
+            if name == "bad-model" and calls.count(name) == 1:
+                raise RuntimeError("transient model download error")
+            return types.SimpleNamespace(model=name)
+
+        fake_st = types.ModuleType("sentence_transformers")
+        fake_st.CrossEncoder = make_model
+        monkeypatch.setitem(sys.modules, "sentence_transformers", fake_st)
+
+        assert reranker._get_or_create_cross_encoder("bad-model") is None
+        # A different model is unaffected by the failed load.
+        good = reranker._get_or_create_cross_encoder("good-model")
+        assert good.model == "good-model"
+        # The failed load was transient, so it is retried and can recover.
+        recovered = reranker._get_or_create_cross_encoder("bad-model")
+        assert recovered.model == "bad-model"
+        assert calls.count("bad-model") == 2
+
+    def test_distinct_models_get_distinct_cached_instances(self, monkeypatch):
+        from src.retrieval import reranker
+
+        monkeypatch.setattr(settings, "enable_reranker", True)
+
+        def make_model(name):
+            return types.SimpleNamespace(model=name)
+
+        fake_st = types.ModuleType("sentence_transformers")
+        fake_st.CrossEncoder = make_model
+        monkeypatch.setitem(sys.modules, "sentence_transformers", fake_st)
+
+        model_a = reranker._get_or_create_cross_encoder("model-a")
+        model_b = reranker._get_or_create_cross_encoder("model-b")
+
+        assert model_a.model == "model-a"
+        assert model_b.model == "model-b"
+        assert reranker._get_or_create_cross_encoder("model-a") is model_a
+        assert reranker._get_or_create_cross_encoder("model-b") is model_b
 
 
 class TestRerankerBackendResolution:
@@ -120,8 +171,6 @@ class TestRerankerBackendLogging:
         monkeypatch.setattr(settings, "enable_reranker", True)
         monkeypatch.setattr(settings, "jina_api_key", "sk-test")
         monkeypatch.setattr(reranker, "cross_encoder_available", lambda: False)
-        monkeypatch.setattr(reranker, "_cross_encoder_model", None)
-        monkeypatch.setattr(reranker, "_cross_encoder_failed", False)
 
         with capture_logs() as logs:
             assert reranker._get_or_create_cross_encoder() is None
@@ -135,8 +184,6 @@ class TestRerankerBackendLogging:
         monkeypatch.setattr(settings, "enable_reranker", True)
         monkeypatch.setattr(settings, "jina_api_key", None)
         monkeypatch.setattr(reranker, "cross_encoder_available", lambda: False)
-        monkeypatch.setattr(reranker, "_cross_encoder_model", None)
-        monkeypatch.setattr(reranker, "_cross_encoder_failed", False)
 
         reranker._get_or_create_cross_encoder()
         with capture_logs() as logs:
@@ -151,8 +198,6 @@ class TestRerankerBackendLogging:
         monkeypatch.setattr(settings, "enable_reranker", True)
         monkeypatch.setattr(settings, "jina_api_key", None)
         monkeypatch.setattr(reranker, "cross_encoder_available", lambda: False)
-        monkeypatch.setattr(reranker, "_cross_encoder_model", None)
-        monkeypatch.setattr(reranker, "_cross_encoder_failed", False)
 
         passages = [{"content": "first"}, {"content": "second"}]
         with capture_logs() as logs:

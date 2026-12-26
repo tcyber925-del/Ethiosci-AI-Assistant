@@ -100,7 +100,15 @@ def evaluate_retrieval(
     k: int | None = None,
 ) -> dict[str, Any]:
     """Score every fixed query against the corpus with BM25."""
-    top_k = int(k or dataset.get("k", 5))
+    raw_k = dataset.get("k") if k is None else k
+    if raw_k is None:
+        raw_k = 5
+    try:
+        top_k = int(raw_k)
+    except (TypeError, ValueError) as exc:
+        raise RetrievalGateError(f"invalid k: {raw_k!r}") from exc
+    if top_k < 1:
+        raise RetrievalGateError(f"k must be >= 1, got {top_k}")
     known_ids = {chunk.id for chunk in chunks}
     unknown = sorted(
         {

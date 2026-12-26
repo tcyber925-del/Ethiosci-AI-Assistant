@@ -393,7 +393,7 @@ app.add_middleware(
 
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError):
-    logger.warning("app_error", code=exc.code, status=exc.status, path=str(request.url))
+    logger.warning("app_error", code=exc.code, status=exc.status, path=request.url.path)
     return JSONResponse(status_code=exc.status, content=exc.to_dict())
 
 
@@ -401,7 +401,7 @@ async def app_error_handler(request: Request, exc: AppError):
 async def embedding_mismatch_handler(request: Request, exc: EmbeddingDimensionMismatchError):
     # A provider/model switch without re-ingestion is a configuration problem,
     # not an internal error: return the actionable message the user can act on.
-    logger.warning("embedding_space_mismatch", error=str(exc), path=str(request.url))
+    logger.warning("embedding_space_mismatch", error=str(exc), path=request.url.path)
     return JSONResponse(
         status_code=409,
         content={"error": {"code": "embedding_space_mismatch", "detail": str(exc)}},
@@ -410,7 +410,7 @@ async def embedding_mismatch_handler(request: Request, exc: EmbeddingDimensionMi
 
 @app.exception_handler(Exception)
 async def generic_error_handler(request: Request, exc: Exception):
-    logger.exception("unhandled_error", path=str(request.url))
+    logger.exception("unhandled_error", path=request.url.path)
     return JSONResponse(
         status_code=500,
         content={"error": {"code": "internal_error", "detail": "An unexpected error occurred"}},

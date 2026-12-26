@@ -153,6 +153,31 @@ def test_per_case_rank_drop_is_not_masked_by_aggregate_tolerance():
     assert any("q: reciprocal rank dropped" in regression for regression in regressions)
 
 
+@pytest.mark.parametrize("bad_k", [0, -1, "0", "-5"])
+def test_invalid_k_is_rejected(dataset, corpus, bad_k):
+    with pytest.raises(RetrievalGateError, match="k"):
+        evaluate_retrieval(dataset, corpus, k=bad_k)
+
+
+def test_dataset_k_is_validated_when_function_k_unset(dataset, corpus):
+    broken = {**dataset, "k": 0}
+    with pytest.raises(RetrievalGateError, match="k"):
+        evaluate_retrieval(broken, corpus)
+
+
+def test_explicit_k_overrides_dataset_k(dataset, corpus):
+    report = evaluate_retrieval(dataset, corpus, k=1)
+
+    assert report["k"] == 1
+    assert all(len(case["retrieved_source_ids"]) <= 1 for case in report["cases"])
+
+
+def test_missing_function_and_dataset_k_defaults_to_five(corpus):
+    report = evaluate_retrieval({"cases": []}, corpus)
+
+    assert report["k"] == 5
+
+
 def test_unknown_expected_source_id_fails(dataset, corpus):
     broken = {
         "k": dataset["k"],
