@@ -25,6 +25,7 @@ from evaluation.rag.corpus import (
     RetrievalGateError,
     load_chroma_corpus,
 )
+from src.observability.rag_metrics import record_retrieval_eval
 from src.retrieval.bm25 import BM25Index
 
 RETRIEVAL_PATH = "bm25"
@@ -251,6 +252,7 @@ def run_retrieval_gate(
             handle.write("\n")
         report["regressions"] = []
         report["passed"] = True
+        record_retrieval_eval(report)
         return report
 
     if baseline is None:
@@ -259,6 +261,7 @@ def run_retrieval_gate(
         regressions = compare_to_baseline(report, baseline)
     report["regressions"] = regressions
     report["passed"] = not regressions
+    record_retrieval_eval(report)
     return report
 
 

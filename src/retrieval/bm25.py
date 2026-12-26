@@ -14,6 +14,11 @@ from typing import Optional
 import structlog
 from rank_bm25 import BM25Okapi
 
+from src.observability.rag_metrics import (
+    record_bm25_index_cleared,
+    record_bm25_not_found,
+    record_bm25_unreadable,
+)
 from src.rag.topic import normalize_topic
 
 logger = structlog.get_logger()
@@ -177,6 +182,7 @@ class BM25Index:
                 self._load()
             except Exception:
                 # Missing/corrupt/partially-written pickle: rebuild, never serve it.
+                record_bm25_unreadable()
                 logger.warning("bm25_index_unreadable", path=self.persist_path)
                 return True
         return self._stamp != stamp
@@ -210,6 +216,7 @@ class BM25Index:
 
     def _load(self):
         if not os.path.exists(self.persist_path):
+            record_bm25_not_found()
             logger.warning("bm25_index_not_found", path=self.persist_path)
             return
         with open(self.persist_path, "rb") as f:
@@ -236,4 +243,5 @@ class BM25Index:
         self._doc_ids = []
         self._metadatas = []
         self._stamp = None
+        record_bm25_index_cleared()
         logger.info("bm25_index_cleared")

@@ -6,10 +6,17 @@ backend can be swapped without touching agents or ingestion.
 """
 
 import asyncio
+import time
 from typing import Optional
 
 import structlog
 
+from src.observability.rag_metrics import (
+    record_bm25_built_from_store,
+    record_bm25_no_documents,
+    record_bm25_rebuild_duration,
+    record_bm25_rebuild_failed,
+)
 from src.rag.embedder import Embedder
 from src.rag.embedding_space import EmbeddingDimensionMismatchError
 from src.rag.topic import normalize_topic
@@ -376,23 +383,32 @@ class VectorStoreAdapter:
 
     async def build_bm25_index(self, stamp: Optional[str] = None):
         """Build BM25 index from all documents in the pgvector store."""
-        if stamp is None:
-            stamp = await self._store_fingerprint()
+        started = time.monotonic()
+        try:
+            if stamp is None:
+                stamp = await self._store_fingerprint()
 
-        all_docs = await self.vector_store._get_pg().get_all()
+            all_docs = await self.vector_store._get_pg().get_all()
 
-        # Clear first: an emptied store must not keep serving the old pickle.
-        await asyncio.to_thread(self.bm25_index.clear)
-        if not all_docs["documents"]:
-            logger.warning("bm25_build_no_documents")
-            return
+            # Clear first: an emptied store must not keep serving the old pickle.
+            await asyncio.to_thread(self.bm25_index.clear)
+            if not all_docs["documents"]:
+                record_bm25_no_documents()
+                logger.warning("bm25_build_no_documents")
+                return
 
-        # Tokenizing and building BM25Okapi is CPU work; keep it off the loop.
-        await asyncio.to_thread(
-            self.bm25_index.build,
-            documents=all_docs["documents"],
-            ids=all_docs["ids"],
-            metadatas=all_docs["metadatas"],
-            stamp=stamp,
-        )
-        logger.info("bm25_built_from_store", count=len(all_docs["documents"]), stamp=stamp)
+            # Tokenizing and building BM25Okapi is CPU work; keep it off the loop.
+            await asyncio.to_thread(
+                self.bm25_index.build,
+                documents=all_docs["documents"],
+                ids=all_docs["ids"],
+                metadatas=all_docs["metadatas"],
+                stamp=stamp,
+            )
+            record_bm25_built_from_store()
+            logger.info("bm25_built_from_store", count=len(all_docs["documents"]), stamp=stamp)
+        except Exception:
+            record_bm25_rebuild_failed()
+            raise
+        finally:
+            record_bm25_rebuild_duration((time.monotonic() - started) * 1000)

@@ -14,6 +14,11 @@ import sys
 import structlog
 
 from src.config import settings
+from src.observability.rag_metrics import (
+    record_reranker_backend,
+    record_reranker_model_load_error,
+    record_reranker_skipped,
+)
 
 logger = structlog.get_logger()
 
@@ -76,6 +81,12 @@ def log_reranker_backend() -> str:
         "cross_encoder_available": cross_encoder_available(),
         "jina_configured": bool(settings.jina_api_key),
     }
+    record_reranker_backend(
+        backend=backend,
+        gateway_backend=gateway_backend,
+        enabled=settings.enable_reranker,
+        cross_encoder_available=bool(fields["cross_encoder_available"]),
+    )
     if backend == BACKEND_NONE and gateway_backend == BACKEND_NONE and settings.enable_reranker:
         logger.warning("reranker_backend", **fields)
     else:
@@ -122,6 +133,7 @@ def _get_or_create_cross_encoder(model_name: str = DEFAULT_RERANKER_MODEL):
             )
         except Exception as e:
             _cross_encoder_failed = True
+            record_reranker_model_load_error()
             logger.error("reranker_model_load_error", error=str(e))
     return _cross_encoder_model
 
@@ -159,6 +171,7 @@ class Reranker:
 
         model = self._get_model()
         if model is None:
+            record_reranker_skipped("no_cross_encoder_model")
             logger.debug(
                 "reranker_skipped",
                 reason="no_cross_encoder_model",

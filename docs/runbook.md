@@ -257,6 +257,32 @@ curl https://ethio-bio-ai-assistant.vercel.app/api/health
 3. LLM failure spike: check Ollama Cloud status at [status.ollama.ai](https://status.ollama.ai)
 4. After fix: mark the Sentry issue as Resolved and deploy
 
+## RAG Retrieval Observability & Alerts
+
+The RAG failure/fallback paths are exposed on the app's `/metrics` endpoint
+and in the Grafana **EthioSci Overview** dashboard (`grafana/dashboards/ethiosci-overview.json`).
+Prometheus alert rules live in `prometheus/alerts.yml` (mounted alongside
+`prometheus/prometheus.yml`). See `docs/rag-evaluation.md` for the retrieval
+gate itself.
+
+| Signal | Metric / log event | Dashboard panel | Alert threshold | Triage |
+|--------|--------------------|-----------------|-----------------|--------|
+| Embedding space mismatch | `rag_embedding_space_mismatch{source}`; `embedding_space_mismatch` | Embedding Space Mismatches (5m) | **Any** increase in 5m → critical | A provider/model changed without re-ingest. Check the startup `embedding_space_profile` log and re-run `scripts/reingest_all.py` with one embedding model. |
+| Topic filter fallback | `rag_topic_filter_excluded_all`; `topic_filter_excluded_all` | Topic Filter Fallbacks (15m) | > 5 in 15m → warning | Check topic metadata backfill for the curriculum corpus and the topic filter/normalization. A spike after ingest deployment usually means missing topic metadata. |
+| BM25 rebuild failures | `rag_bm25_rebuild_failed`; `bm25_lazy_build_failed` | BM25 Rebuilds & Failures | Any increase in 15m → critical | Inspect the API logs for the rebuild traceback; hybrid search degrades to dense-only until the next successful rebuild. |
+| BM25 rebuild loop | `rag_bm25_built_from_store` | BM25 Rebuilds & Failures | > 10 rebuilds in 30m → warning | Check the store fingerprint (`pgvector:<count>:<max(created_at)>`) for churn (frequent ingest/delete) or a stale/clock-skewed `created_at`. |
+| BM25 empty rebuild | `rag_bm25_build_no_documents`; `bm25_build_no_documents` | BM25 Rebuilds & Failures | Any increase in 15m → warning | `knowledge_embeddings` returned no documents. Verify `DATABASE_URL`, migrations and `COLLECTION_NAME`. |
+| BM25 unreadable pickle | `rag_bm25_index_unreadable`; `bm25_index_unreadable` | BM25 Rebuilds & Failures | Any increase in 15m → warning | Check `data/bm25_index.pkl` permissions and concurrent writers; it is safely rebuilt. |
+| BM25 rebuild duration | `rag_bm25_rebuild_duration_ms` | BM25 Rebuild Duration (ms) | > 5000 ms → warning | Large corpus or slow DB/disk; confirm no concurrent rebuild storm. |
+| Reranker load failure | `rag_reranker_model_load_error`; `reranker_model_load_error` | Reranker Events | Any increase in 30m → warning | Check the startup `reranker_backend` log and the sentence-transformers install (the 512Mi image intentionally omits torch). |
+| Reranker fallback | `rag_reranker_failed_falling_back{backend="jina"}`; `reranker_failed_falling_back` | Reranker Events | Any increase in 15m → warning | Check `JINA_API_KEY`, quota (100 RPM free tier) and Jina status; retrieval continues on vector scores. |
+| Reranker backend mismatch | `rag_reranker_backend{backend,gateway_backend,enabled}`; `reranker_backend` | Reranker Backend | `enabled="true"` with both backends `none`, or skipped while enabled → warning | Verify `ENABLE_RERANKER` matches the available backend. Default production expects `enabled="false"`, `backend="none"`, `gateway_backend="none"` unless Jina/cross-encoder is configured. |
+| RAG eval gate regression | `rag_eval_recall_at_k` vs `rag_eval_baseline_recall_at_k`; `rag_eval_mrr` vs `rag_eval_baseline_mrr`; `rag_eval_passed` | RAG Eval Gate | Any recall/MRR below committed baseline → warning; `rag_eval_passed == 0` → critical | CI runs `python -m evaluation.rag` and fails on regression. Inspect `evaluation/regressions/retrieval_baseline.json` diff and the gate output; only re-baseline with `python -m evaluation.rag --save-baseline` for an intentional corpus/query change. |
+
+Startup logs include `reranker_backend` and `embedding_space_profile`
+(configured model/dimension plus the stored index dimensions/models/chunk
+counts). None of the new metrics or logs contain learner query text.
+
 ## UptimeRobot Monitoring (keep-alive)
 
 The Render free tier sleeps after ~15 min idle; the first request then triggers a cold start

@@ -1,5 +1,5 @@
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import Lock
 
 import structlog
@@ -8,20 +8,48 @@ from src.config import settings
 
 logger = structlog.get_logger()
 
+_LabelKey = tuple[tuple[str, str], ...]
+
+
+def _label_key(labels: dict[str, str] | None) -> _LabelKey:
+    if not labels:
+        return ()
+    return tuple(sorted((str(key), str(value)) for key, value in labels.items()))
+
+
+def _format_labels(key: _LabelKey) -> str:
+    if not key:
+        return ""
+    parts = []
+    for name, value in key:
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+        parts.append(f'{name}="{escaped}"')
+    return "{" + ",".join(parts) + "}"
+
+
+def _safe_name(name: str) -> str:
+    return name.replace(".", "_").replace("-", "_")
+
 
 @dataclass
 class Counter:
     name: str
     _value: int = 0
+    _series: dict[_LabelKey, int] = field(default_factory=dict)
+    _lock: Lock = field(default_factory=Lock, repr=False)
 
     def inc(self, labels: dict[str, str] | None = None) -> None:
-        self._value += 1
+        key = _label_key(labels)
         merged = labels or {}
+        with self._lock:
+            self._series[key] = self._series.get(key, 0) + 1
+            self._value += 1
+            value = self._series[key]
         logger.debug(
             "observability.metric",
             metric=self.name,
             type="counter",
-            value=self._value,
+            value=value,
             **merged,
         )
 
@@ -30,15 +58,20 @@ class Counter:
 class Gauge:
     name: str
     _value: float = 0.0
+    _series: dict[_LabelKey, float] = field(default_factory=dict)
+    _lock: Lock = field(default_factory=Lock, repr=False)
 
     def set(self, value: float, labels: dict[str, str] | None = None) -> None:
-        self._value = value
+        key = _label_key(labels)
         merged = labels or {}
+        with self._lock:
+            self._series[key] = value
+            self._value = value
         logger.debug(
             "observability.metric",
             metric=self.name,
             type="gauge",
-            value=self._value,
+            value=value,
             **merged,
         )
 
@@ -47,10 +80,15 @@ class Gauge:
 class Histogram:
     name: str
     _value: float = 0.0
+    _series: dict[_LabelKey, float] = field(default_factory=dict)
+    _lock: Lock = field(default_factory=Lock, repr=False)
 
     def observe(self, value: float, labels: dict[str, str] | None = None) -> None:
-        self._value = value
+        key = _label_key(labels)
         merged = labels or {}
+        with self._lock:
+            self._series[key] = value
+            self._value = value
         logger.debug(
             "observability.metric",
             metric=self.name,
@@ -97,21 +135,30 @@ class MetricsRegistry:
         lines: list[str] = []
         with self._lock:
             for name, c in self._counters.items():
-                safe = name.replace(".", "_").replace("-", "_")
+                safe = _safe_name(name)
                 lines.append(f"# HELP {safe} Counter metric")
                 lines.append(f"# TYPE {safe} counter")
-                lines.append(f"{safe} {c._value}")
+                lines.extend(self._samples(safe, c._series, c._value))
             for name, g in self._gauges.items():
-                safe = name.replace(".", "_").replace("-", "_")
+                safe = _safe_name(name)
                 lines.append(f"# HELP {safe} Gauge metric")
                 lines.append(f"# TYPE {safe} gauge")
-                lines.append(f"{safe} {g._value}")
+                lines.extend(self._samples(safe, g._series, g._value))
             for name, h in self._histograms.items():
-                safe = name.replace(".", "_").replace("-", "_")
+                safe = _safe_name(name)
                 lines.append(f"# HELP {safe} Histogram metric")
                 lines.append(f"# TYPE {safe} histogram")
-                lines.append(f"{safe} {h._value}")
+                lines.extend(self._samples(safe, h._series, h._value))
         return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _samples(name: str, series: dict[_LabelKey, float], value: float) -> list[str]:
+        if not series:
+            return [f"{name} {value}"]
+        return [
+            f"{name}{_format_labels(key)} {sample_value}"
+            for key, sample_value in sorted(series.items())
+        ]
 
 
 registry = MetricsRegistry() if settings.observability_metrics_enabled else None

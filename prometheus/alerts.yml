@@ -1,0 +1,115 @@
+groups:
+  - name: rag-observability
+    rules:
+      - alert: RagEmbeddingSpaceMismatch
+        expr: sum(increase(rag_embedding_space_mismatch[5m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RAG embedding space mismatch (HTTP 409)"
+          description: "A query or ingest hit an embedding dimension/model mismatch. The provider or model changed without re-ingesting the corpus."
+
+      - alert: RagTopicFilterFallbackSpike
+        expr: sum(increase(rag_topic_filter_excluded_all[15m])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "Topic filter fallback rate spike"
+          description: "More than 5 topic-filter fallbacks in 15 minutes. Check topic metadata backfill or the topic normalization filter."
+
+      - alert: RagBm25RebuildFailed
+        expr: sum(increase(rag_bm25_rebuild_failed[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "BM25 index rebuild failed"
+          description: "A BM25 rebuild raised an error. Hybrid search is degraded to dense-only until the rebuild succeeds."
+
+      - alert: RagBm25RebuildLoop
+        expr: sum(increase(rag_bm25_built_from_store[30m])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "Unexpected repeated BM25 rebuilds"
+          description: "The BM25 index rebuilt more than 10 times in 30 minutes, suggesting a stale fingerprint or an ingest/delete loop."
+
+      - alert: RagBm25BuildNoDocuments
+        expr: sum(increase(rag_bm25_build_no_documents[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "BM25 rebuild found no documents"
+          description: "The vector store returned no documents during a BM25 rebuild. Check the knowledge_embeddings table and COLLECTION_NAME configuration."
+
+      - alert: RagBm25IndexUnreadable
+        expr: sum(increase(rag_bm25_index_unreadable[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Persisted BM25 index unreadable"
+          description: "The BM25 pickle could not be read and had to be rebuilt. Check disk permissions and concurrent writers."
+
+      - alert: RagBm25RebuildSlow
+        expr: max(rag_bm25_rebuild_duration_ms) > 5000
+        labels:
+          severity: warning
+        annotations:
+          summary: "BM25 rebuild is slow"
+          description: "The last BM25 rebuild took more than 5 seconds."
+
+      - alert: RagRerankerModelLoadError
+        expr: sum(increase(rag_reranker_model_load_error[30m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reranker model load failed"
+          description: "The cross-encoder reranker raised while loading; retrieval falls back without reranking."
+
+      - alert: RagRerankerFailedFallingBack
+        expr: sum(increase(rag_reranker_failed_falling_back[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reranker failed and fell back to vector scores"
+          description: "The hosted Jina reranker raised during rerank. Check JINA_API_KEY, quotas and upstream status."
+
+      - alert: RagRerankerUnexpectedBackend
+        expr: sum(rag_reranker_backend{enabled="true",backend="none",gateway_backend="none"}) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reranker enabled but no backend is active"
+          description: "ENABLE_RERANKER is true but neither the cross-encoder nor Jina backend is available."
+
+      - alert: RagRerankerSkippedWhileEnabled
+        expr: sum(increase(rag_reranker_skipped[15m])) > 0 and sum(rag_reranker_backend{enabled="true"}) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reranker skipped while enabled"
+          description: "Reranking is enabled but requests are being served without a cross-encoder model."
+
+      - alert: RagEvalRecallBelowBaseline
+        expr: rag_eval_recall_at_k < rag_eval_baseline_recall_at_k
+        labels:
+          severity: warning
+        annotations:
+          summary: "RAG retrieval recall@k below committed baseline"
+          description: "The deterministic retrieval gate score is below evaluation/regression/retrieval_baseline.json."
+
+      - alert: RagEvalMrrBelowBaseline
+        expr: rag_eval_mrr < rag_eval_baseline_mrr
+        labels:
+          severity: warning
+        annotations:
+          summary: "RAG retrieval MRR below committed baseline"
+          description: "The deterministic retrieval gate MRR is below evaluation/regression/retrieval_baseline.json."
+
+      - alert: RagEvalGateFailed
+        expr: rag_eval_passed == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "RAG retrieval gate failed"
+          description: "python -m evaluation.rag reported one or more regressions against the committed baseline."

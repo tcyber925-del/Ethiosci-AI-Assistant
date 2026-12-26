@@ -94,6 +94,25 @@ class TestPrometheusText:
         assert "# TYPE cpu_temp gauge" in text
         assert "cpu_temp 42.5" in text
 
+    def test_labeled_series_are_exported_separately(self):
+        r = MetricsRegistry()
+        c = r.counter("requests_total")
+        c.inc(labels={"module": "toxicity"})
+        c.inc(labels={"module": "toxicity"})
+        c.inc(labels={"module": "pii"})
+        text = r.prometheus_text()
+        assert 'requests_total{module="toxicity"} 2' in text
+        assert 'requests_total{module="pii"} 1' in text
+
+    def test_gauge_labels_and_escaping(self):
+        r = MetricsRegistry()
+        r.gauge("mode").set(1.0, labels={"backend": 'a"b'})
+        g = r.gauge("mode")
+        g.set(0.5, labels={"a": "x", "b": "y"})
+        text = r.prometheus_text()
+        assert 'mode{backend="a\\"b"} 1.0' in text
+        assert 'mode{a="x",b="y"} 0.5' in text
+
 
 class TestTimer:
     def test_timer_records_duration(self):
