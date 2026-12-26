@@ -1,3 +1,4 @@
+# ruff: noqa: I001
 from __future__ import annotations
 
 from typing import Any, cast
@@ -86,4 +87,5 @@ class TelegramVoiceAdapter(BaseVoiceAdapter[tuple[bytes, str], str]):
             "reveal_answer": self._ud.get("reveal_answer", False),
             "stt_language": transcript_language,
             "stt_provider": "registry",
+            "voice_id": self._ud.get("voice_id"),
         }

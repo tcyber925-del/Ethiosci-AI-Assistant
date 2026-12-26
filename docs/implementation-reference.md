@@ -94,7 +94,7 @@ old plan without checking them against the current product.
 
 - **Reference:** `docs/superpowers/archive/{plans,specs}/2026-08-06-edge-tts-en-us-voice*`; `docs/superpowers/archive/specs/2026-07-29-live-mic-streaming-design.md`; `docs/research/addis-ai-voice-integration.md`; `01-Planning/Architectures/EthioBio Voice Platform Engineering Design Pack v2.0.md` (local-only); `01-Planning/ChatGPT Voice Technical Overview.md` (reference).
 - **Code entry:** `src/voice/`.
-- **Status:** Reference-only where merged; Addis work is tracked by issue #102 / PR #108.
+- **Status:** Addis AI integration (issue #102) is implemented: `src/llm/providers/addis_ai.py`, `src/voice/catalog.py`, `src/voice/providers/addis.py`, `src/voice/providers/addis_realtime.py`, `src/api/voice.py`, Telegram `/voice` menu, and `format=audio` export. Earlier Edge TTS / live-mic notes are reference-only.
 
 ### Worktree and agent tooling
 

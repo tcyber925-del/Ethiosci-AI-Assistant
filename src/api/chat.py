@@ -57,6 +57,7 @@ async def chat_voice(
     model: Optional[str] = Form(None),
     socratic_mode: Optional[bool] = Form(None),
     stream: bool = Form(False),
+    voice: Optional[str] = Form(None),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
     x_workspace_id: Optional[str] = Header(default=None),
@@ -87,6 +88,7 @@ async def chat_voice(
             "model": model or "",
             "socratic_mode": socratic_mode,
             "workspace_id": workspace_id or "",
+            "voice_id": voice,
         },
     )
 

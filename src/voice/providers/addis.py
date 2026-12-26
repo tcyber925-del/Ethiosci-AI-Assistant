@@ -1,13 +1,13 @@
 """Addis AI voice provider (addis-whisper STT + Addis Voices 2 TTS).
 
-Requires ADDIS_API_KEY. REST API at https://api.addisassistant.com
-(see docs/research/addis-ai-voice-integration.md):
+Requires ADDIS_API_KEY (or ADDIS_AI_API_KEY). REST API at
+https://api.addisassistant.com (see docs/research/addis-ai-voice-integration.md):
 - STT: POST /api/v2/stt (multipart; 60s/10MB limits; WAV/MP3/M4A/WebM;
   language_code is REQUIRED — addis-whisper has no auto-detect)
 - TTS: POST /api/v1/voice/generations -> 201 with inline data.audio
   (base64 data URL) or signed audio_url (full clips, no partial
   streaming; idempotent via client_request_id)
-Addis Voices 2 voices are Amharic/Afan Oromo only; English synthesis
+Addis Voices 2 voices are Amharic/Afaan Oromo only; English synthesis
 raises NotImplementedError so the registry falls back to other providers.
 """
 
@@ -20,7 +20,13 @@ from typing import Optional
 import httpx
 import structlog
 
-from src.config import settings
+from src.config import get_addis_api_key, get_addis_base_url, settings
+from src.voice.catalog import (
+    VOICE_CATALOG,
+    VoiceInfo,
+    is_valid_voice,
+    voice_language,
+)
 
 from .base import SpeechProvider
 from .types import (
@@ -38,9 +44,48 @@ ADDIS_TTS_ENDPOINT = "/api/v1/voice/generations"
 
 _DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)")
 
-# Voices 2 supports Amharic (am) and Afan Oromo (om); English TTS falls
+# Voices 2 supports Amharic (am) and Afaan Oromo (om); English TTS falls
 # back to other providers via NotImplementedError.
-TTS_LANGUAGES = frozenset({"am"})
+TTS_LANGUAGES = frozenset({"am", "om"})
+
+_FORMAT_BY_MIME = {
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/wav": "wav",
+    "audio/wave": "wav",
+    "audio/x-wav": "wav",
+    "audio/pcm": "pcm",
+}
+
+
+def _format_from_data_url(data_url: str) -> str:
+    mime = data_url[5:].split(";", 1)[0].strip().lower() if data_url.startswith("data:") else ""
+    return _FORMAT_BY_MIME.get(mime, "mp3")
+
+
+def _format_from_output_format(output_format: str) -> str:
+    if output_format.startswith("wav"):
+        return "wav"
+    if output_format.startswith("pcm"):
+        return "pcm"
+    return "mp3"
+
+
+def _resolve_tts_language(language: Optional[str], text: str, voice: Optional[str]) -> str:
+    """Resolve an Addis Voices language (am/om) from input, voice or text."""
+    code = normalize_language_code(language)
+    if code == "en":
+        return "en"
+    if code in TTS_LANGUAGES:
+        return code
+    inferred = voice_language(voice)
+    if inferred in TTS_LANGUAGES:
+        return inferred
+    if any(0x1200 <= ord(ch) <= 0x137F for ch in text):
+        return "am"
+    if voice and voice.startswith("om-"):
+        return "om"
+    return "am"
 
 
 class AddisProvider(SpeechProvider):
@@ -56,7 +101,8 @@ class AddisProvider(SpeechProvider):
         language: Optional[str] = None,
         mime_type: str = "audio/ogg",
     ) -> TranscriptResult:
-        if not settings.addis_api_key:
+        api_key = get_addis_api_key()
+        if not api_key:
             raise RuntimeError("ADDIS_API_KEY not configured")
 
         # addis-whisper cannot auto-detect (verified live: omitting
@@ -65,7 +111,7 @@ class AddisProvider(SpeechProvider):
         # comes back as correct English text (verified live both ways;
         # the "en" hint romanizes Amharic, so it is never safe).
         language_code = normalize_language_code(language)
-        auto_detected = language_code not in ("am", "en")
+        auto_detected = language_code not in ("am", "om", "en")
         if auto_detected:
             language_code = "am"
 
@@ -73,8 +119,8 @@ class AddisProvider(SpeechProvider):
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(
-                f"{settings.addis_base_url}{ADDIS_STT_ENDPOINT}",
-                headers={"x-api-key": settings.addis_api_key},
+                f"{get_addis_base_url()}{ADDIS_STT_ENDPOINT}",
+                headers={"x-api-key": api_key},
                 files={"audio": ("audio.wav", audio, mime_type)},
                 data={"request_data": json.dumps(request_data)},
             )
@@ -90,7 +136,7 @@ class AddisProvider(SpeechProvider):
         text = data.get("transcription", "")
         return TranscriptResult(
             text=text,
-            # Explicit am/en keeps the caller-declared code; the default
+            # Explicit am/om/en keeps the caller-declared code; the default
             # "am" hint gets a script-sniffed tag so downstream knows the
             # actual language spoken.
             language=detect_transcript_language(text) if auto_detected else language_code,
@@ -104,26 +150,37 @@ class AddisProvider(SpeechProvider):
         voice: Optional[str] = None,
         language: Optional[str] = None,
     ) -> SynthesisResult:
-        if not settings.addis_api_key:
+        api_key = get_addis_api_key()
+        if not api_key:
             raise RuntimeError("ADDIS_API_KEY not configured")
-        if language not in TTS_LANGUAGES:
-            raise NotImplementedError(
-                f"Addis Voices 2 supports Amharic only ({language or 'unspecified'} requested)"
-            )
 
-        voice_id = voice or settings.addis_tts_voice_am
+        tts_language = _resolve_tts_language(language, text, voice)
+        if tts_language not in TTS_LANGUAGES:
+            raise NotImplementedError(
+                "Addis Voices 2 supports Amharic and Afaan Oromo only "
+                f"({language or 'unspecified'} requested)"
+            )
+        if voice and not is_valid_voice(voice):
+            raise ValueError(f"Unknown Addis voice_id: {voice}")
+
+        if voice:
+            voice_id = voice
+        elif tts_language == "om":
+            voice_id = settings.addis_tts_voice_om
+        else:
+            voice_id = settings.addis_tts_voice_am
         body = {
             "text": text,
             "voice_id": voice_id,
-            "language": language,
+            "language": tts_language,
             "output_format": settings.addis_tts_output_format,
             "client_request_id": str(uuid.uuid4()),
         }
-        headers = {"x-api-key": settings.addis_api_key}
+        headers = {"x-api-key": api_key}
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(
-                f"{settings.addis_base_url}{ADDIS_TTS_ENDPOINT}",
+                f"{get_addis_base_url()}{ADDIS_TTS_ENDPOINT}",
                 headers=headers,
                 json=body,
             )
@@ -142,7 +199,7 @@ class AddisProvider(SpeechProvider):
             _, _, encoded = inline.partition(",")
             return SynthesisResult(
                 audio_bytes=base64.b64decode(encoded),
-                format="mp3",
+                format=_format_from_data_url(inline),
                 duration_seconds=duration,
             )
 
@@ -158,28 +215,39 @@ class AddisProvider(SpeechProvider):
                 status=audio_response.status_code,
                 url=audio_url,
             )
-            raise RuntimeError(
-                f"Addis TTS audio fetch failed: {audio_response.status_code}"
-            )
+            raise RuntimeError(f"Addis TTS audio fetch failed: {audio_response.status_code}")
 
         return SynthesisResult(
             audio_bytes=audio_response.content,
-            format="mp3",
+            format=_format_from_output_format(settings.addis_tts_output_format),
             duration_seconds=duration,
         )
 
     async def is_available(self) -> bool:
-        return bool(settings.addis_api_key)
+        return bool(get_addis_api_key())
+
+    def get_voices(self, language: Optional[str] = None) -> list[VoiceInfo]:
+        """Return the built-in Voices 2 catalog, optionally filtered by language."""
+        if not language:
+            return list(VOICE_CATALOG)
+        code = normalize_language_code(language)
+        return [v for v in VOICE_CATALOG if v.language == code]
 
     def get_info(self) -> SpeechProviderInfo:
         return SpeechProviderInfo(
             name="addis",
             provider_type="addis",
-            supported_languages=["am", "en"],
+            supported_languages=["am", "om", "en"],
             stt_supported=True,
             tts_supported=True,
-            is_healthy=bool(settings.addis_api_key),
+            is_healthy=bool(get_addis_api_key()),
         )
+
+    def create_realtime_session(self, **kwargs):
+        """Create a realtime WebSocket session for the Addis realtime model."""
+        from src.voice.providers.addis_realtime import AddisRealtimeSession
+
+        return AddisRealtimeSession(api_key=get_addis_api_key(), **kwargs)
 
 
 def _parse_billed_duration(value: object) -> float:

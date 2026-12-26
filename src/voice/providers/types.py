@@ -7,13 +7,16 @@ from typing import Dict, Optional
 _WHISPER_LANGUAGE_NAMES: dict[str, str] = {
     "english": "en",
     "amharic": "am",
+    "oromo": "om",
+    "afaan oromo": "om",
     "both": "both",
 }
 
-_KNOWN_CODES = frozenset({"en", "am", "both"})
+_KNOWN_CODES = frozenset({"en", "am", "om", "both"})
 
-# TTS output is only supported in Amharic and English. Anything else
-# (None, "", "both", unsupported codes) must be clamped before synthesis.
+# TTS output is supported in Amharic, Afaan Oromo (Addis Voices 2) and
+# English (fallback providers). Anything else must be clamped before
+# synthesis.
 _DEFAULT_TTS_LANGUAGE = "en"
 
 
@@ -56,19 +59,19 @@ def detect_transcript_language(text: str) -> str:
 
 
 def resolve_tts_language(language: Optional[str], text: str = "") -> str:
-    """Clamp any TTS language input to a supported code: "am" or "en".
+    """Clamp any TTS language input to a supported code: "am", "om" or "en".
 
     TTS providers must never receive None/"both"/unsupported codes —
     Gemini auto-detects the text language and would speak any language,
     while edge-tts/Azure silently fall back to English voices.
 
     Resolution order:
-    1. Explicit am/en (incl. locale tags and Whisper full names) wins.
+    1. Explicit am/om/en (incl. locale tags and Whisper full names) wins.
     2. "both"/None/""/unsupported → sniff the text's script:
        any Ethiopic character → "am", otherwise "en".
     """
     code = normalize_language_code(language)
-    if code == "am" or code == "en":
+    if code == "am" or code == "om" or code == "en":
         return code
     if text and _contains_ethiopic(text):
         return "am"

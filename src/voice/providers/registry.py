@@ -2,7 +2,7 @@ from typing import Optional
 
 import structlog
 
-from src.config import settings
+from src.config import get_addis_api_key, settings
 from src.llm.circuit_breaker import CircuitBreaker
 from src.observability.voice_metrics import (
     STTTimer,
@@ -62,7 +62,7 @@ class SpeechProviderRegistry:
         if settings.azure_speech_key and settings.azure_speech_region:
             self._tts_providers["azure"] = AzureSTTProvider()
             self._tts_fallback_chain.insert(0, "azure")
-        if settings.addis_api_key:
+        if get_addis_api_key():
             addis = AddisProvider()
             self._stt_providers["addis"] = addis
             self._stt_fallback_chain.insert(0, "addis")
@@ -121,14 +121,13 @@ class SpeechProviderRegistry:
                 logger.warning("provider_failed", provider=name, error=str(e))
                 last_error = e
 
-        raise RuntimeError(
-            f"All STT providers failed. Last error: {last_error}"
-        ) from last_error
+        raise RuntimeError(f"All STT providers failed. Last error: {last_error}") from last_error
 
     async def synthesize(
         self,
         text: str,
         language: Optional[str] = None,
+        voice: Optional[str] = None,
     ) -> SynthesisResult:
         ordered = self._tts_fallback_chain.copy()
 
@@ -147,9 +146,16 @@ class SpeechProviderRegistry:
                 continue
             if not await provider.is_available():
                 continue
+            provider_voice = voice if name == "addis" else None
+            provider_language = tts_language
+            if name != "addis" and tts_language == "om":
+                # Fallback providers only support am/en.
+                provider_language = resolve_tts_language(None, text)
             try:
                 with TTSTimer(name):
-                    result = await provider.synthesize(text, language=tts_language)
+                    result = await provider.synthesize(
+                        text, voice=provider_voice, language=provider_language
+                    )
                 breaker.record_success()
                 record_tts_request(name, "ok")
                 return result
@@ -163,9 +169,7 @@ class SpeechProviderRegistry:
                 logger.warning("provider_tts_failed", provider=name, error=str(e))
                 last_error = e
 
-        raise RuntimeError(
-            f"All TTS providers failed. Last error: {last_error}"
-        ) from last_error
+        raise RuntimeError(f"All TTS providers failed. Last error: {last_error}") from last_error
 
     def get_providers_info(self) -> list[SpeechProviderInfo]:
         infos: list[SpeechProviderInfo] = []
@@ -185,22 +189,26 @@ class SpeechProviderRegistry:
         for name in self._stt_fallback_chain:
             provider = self._stt_providers.get(name)
             breaker = self._breakers.get(name)
-            stt.append({
-                "name": name,
-                "type": "stt",
-                "configured": provider is not None,
-                "breaker": breaker.to_dict() if breaker else None,
-            })
+            stt.append(
+                {
+                    "name": name,
+                    "type": "stt",
+                    "configured": provider is not None,
+                    "breaker": breaker.to_dict() if breaker else None,
+                }
+            )
         tts = []
         for name in self._tts_fallback_chain:
             provider = self._tts_providers.get(name)
             breaker = self._breakers.get(name)
-            tts.append({
-                "name": name,
-                "type": "tts",
-                "configured": provider is not None,
-                "breaker": breaker.to_dict() if breaker else None,
-            })
+            tts.append(
+                {
+                    "name": name,
+                    "type": "tts",
+                    "configured": provider is not None,
+                    "breaker": breaker.to_dict() if breaker else None,
+                }
+            )
         return {
             "stt": stt,
             "tts": tts,
