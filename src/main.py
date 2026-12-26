@@ -44,6 +44,7 @@ from src.api import (
     teacher_copilot,
     tracing,
     users,
+    voice,
     workspace,
 )
 from src.api import memory as memory_api
@@ -430,6 +431,7 @@ app.include_router(diagram.router)
 app.include_router(ekg.router)
 app.include_router(digital_twin.router)
 app.include_router(export.router)
+app.include_router(voice.router)
 app.include_router(gamification.router)
 app.include_router(health.router)
 app.include_router(intervention.router)

@@ -3,7 +3,7 @@ name = "ethiosci-ai-assistant"
 version = "1.1.0"
 description = "AI-powered science learning assistant for Ethiopian middle and high school education"
 requires-python = ">=3.12"
-dependencies = ["edge-tts", "httpx", "structlog>=24.4.0"]
+dependencies = ["edge-tts", "httpx", "structlog>=24.4.0", "websockets>=12.0"]
 
 [project.optional-dependencies]
 dev = ["ruff", "pytest>=8", "pytest-asyncio", "mypy", "pytest-timeout"]

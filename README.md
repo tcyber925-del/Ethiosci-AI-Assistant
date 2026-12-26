@@ -17,7 +17,7 @@ AI-powered science learning and teaching assistant for Ethiopian middle and high
 - **Teacher Dashboard** — Next.js web dashboard (9 pages) for content review, approval workflow, monitoring
 - **Hybrid RAG** — Dense (pgvector) + Sparse (BM25) + Cross-encoder reranker for accurate retrieval
 - **Source Citations** — Every answer cites `(Grade X, Unit Y: Title, p. Z)` format
-- **Multi-Provider AI** — Ollama primary with OpenRouter/OpenAI/Anthropic fallback chain, circuit breakers per provider
+- **Multi-Provider AI** — Ollama primary with Addis AI, OpenRouter, OpenAI, Anthropic fallback chain, circuit breakers per provider
 - **Model Auto-Detection** — Discovers all locally installed Ollama models automatically
 - **Model Selection UI** — Choose models in dashboard (Ask, Quiz, Lesson) and Telegram bot (`/model`)
 - **Extensible Providers** — Clean `LLMProvider` interface for adding LM Studio, vLLM, llama.cpp
@@ -26,7 +26,8 @@ AI-powered science learning and teaching assistant for Ethiopian middle and high
 - **Gamification** — XP, streaks, levels, achievements, mastery tracking across all activities
 - **Notifications** — Email preference management with milestone alerts, review reminders, daily/weekly digests
 - **Diagram Analysis** — Interactive diagram validation and labeling from textbook figures
-- **DOCX/PDF Export** — Downloadable quizzes and lesson plans in Word and PDF formats
+- **Voice (Addis AI)** — 28 Amharic/Afaan Oromo voices, `addis-whisper` STT, realtime audio client, Telegram `/voice` menu and voice quiz mode
+- **DOCX/PDF/Audio Export** — Downloadable quizzes and lesson plans in Word, PDF, and MP3 formats
 - **Spaced Repetition** — SM-2 based review scheduling for optimal memory retention
 - **Activity Feed** — Recent user activity tracking across all learning interactions
 - **Cookie-Based JWT Auth** — Secure HTTP-only cookie authentication with refresh token rotation and Redis JTI revocation
@@ -361,6 +362,13 @@ Key environment variables (see `.env.example` for full list):
 | `LANGSMITH_TRACING_ENABLED` | Enable LangSmith tracing | `false` |
 | `LANGSMITH_SAMPLING_RATE` | Fraction of pipeline runs traced (0–1) | `0.1` |
 | `LANGSMITH_WORKSPACE_ID` | LangSmith workspace (org-scoped keys only) | (optional) |
+| `ADDIS_AI_API_KEY` | Addis AI API key (LLM + voice; enables primary STT/TTS) | (optional) |
+| `ADDIS_AI_BASE_URL` | Addis AI REST base URL | `https://api.addisassistant.com` |
+| `ADDIS_AI_CHAT_MODEL` | Addis AI chat model | `Addis-፩-አሌፍ` |
+| `ADDIS_AI_TARGET_LANGUAGE` | Addis chat target language (`am` or `om`) | `am` |
+| `ADDIS_AI_REALTIME_URL` | Addis realtime WebSocket URL | `wss://relay.addisassistant.com/ws` |
+| `ADDIS_AI_REALTIME_MODEL` | Addis realtime model | `አሌፍ-1.2-realtime-audio` |
+| `ADDIS_API_KEY` | Legacy alias for `ADDIS_AI_API_KEY` | (optional) |
 
 ## API Endpoints
 
@@ -473,8 +481,16 @@ always returns the full answer. The single source of truth for this policy is
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/export/quiz/{quiz_id}` | Download quiz as DOCX/PDF |
-| GET | `/export/lesson-plan/{lesson_id}` | Download lesson plan as DOCX/PDF |
+| GET | `/export/quiz/{quiz_id}` | Download quiz as DOCX/PDF/audio (`format=audio`, optional `language`, `voice`) |
+| GET | `/export/lesson-plan/{lesson_id}` | Download lesson plan as DOCX/PDF/audio (`format=audio`, optional `language`, `voice`) |
+
+### Voice
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/voice/voices` | List the 28 Addis Voices 2 voices (optional `language=am\|om`) |
+| POST | `/voice/synthesize` | Synthesize speech from text (`text`, optional `language`, `voice`) |
+| POST | `/voice/transcribe` | Transcribe uploaded audio via the speech provider fallback chain |
 
 ### Gamification
 
@@ -636,6 +652,7 @@ User taps answer → instant feedback (✅ Correct / ❌ Wrong + explanation)
 | `/quiz [grade] [topic]` | Start interactive quiz |
 | `/grade <7-12>` | Set default grade level |
 | `/language <en\|am\|both>` | Set language |
+| `/voice` | Open voice settings (28 voices + voice quiz mode toggle) |
 | `/cancel` | Cancel current operation |
 | `/model` | Select LLM model |
 | `/socratic` | Toggle Socratic tutoring mode |
@@ -662,6 +679,7 @@ Main Menu
 ├── 📝 Take a Quiz       → type → grade → topic → interactive quiz
 ├── 📊 My Progress       → stats (requires PostgreSQL)
 ├── 🌐 Language          → en / am / both
+├── 🎙️ Voice            → pick from 28 Addis voices → toggle voice quiz mode
 ├── 🤖 Model Selection   → choose LLM model
 ├── 🔄 Recovery Plan     → view plans → complete tasks
 ├── ⚙️ Settings          → email notifications → verify

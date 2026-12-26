@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Optional
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,15 +10,90 @@ from src.database.models import LessonPlan, Question, Quiz
 from src.database.session import get_session
 from src.export.docx_exporter import export_lesson_plan_to_docx, export_quiz_to_docx
 from src.export.pdf_exporter import export_lesson_plan_to_pdf, export_quiz_to_pdf
+from src.voice.providers import speech_registry as _speech_registry
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/export", tags=["Export"])
+
+_AUDIO_MEDIA_TYPES = {
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "ogg": "audio/ogg",
+    "pcm": "audio/pcm",
+}
+
+
+def _quiz_audio_text(quiz_data: dict[str, Any], questions_data: list[dict[str, Any]]) -> str:
+    lines = [
+        str(quiz_data.get("title") or "Quiz"),
+        f"Grade {quiz_data.get('grade_level')}" if quiz_data.get("grade_level") else "",
+        str(quiz_data.get("topic") or ""),
+    ]
+    for idx, q in enumerate(questions_data, start=1):
+        lines.append(f"{idx}. {q.get('question_text') or ''}")
+        options = q.get("options") or []
+        if isinstance(options, str):
+            options = [options]
+        for letter, option in zip("ABCDEF", options, strict=False):
+            lines.append(f"{letter}) {option}")
+        if q.get("correct_answer"):
+            lines.append(f"Answer: {q['correct_answer']}")
+        if q.get("explanation"):
+            lines.append(f"Explanation: {q['explanation']}")
+    return "\n".join(line for line in lines if line and str(line).strip())
+
+
+def _lesson_plan_audio_text(lesson_data: dict[str, Any]) -> str:
+    lines = [
+        f"Lesson Plan: {lesson_data.get('topic') or ''}",
+        f"Grade {lesson_data.get('grade_level')}" if lesson_data.get("grade_level") else "",
+        f"Objective: {lesson_data.get('objective') or ''}",
+        f"Prior Knowledge: {lesson_data.get('prior_knowledge') or ''}",
+        f"Explanation: {lesson_data.get('explanation') or ''}",
+    ]
+    activities = lesson_data.get("activities") or []
+    if activities:
+        lines.append("Activities:")
+        for activity in activities:
+            if isinstance(activity, dict):
+                title = activity.get("title") or activity.get("name") or str(activity)
+                duration = activity.get("duration")
+                lines.append(f"- {title}" + (f" ({duration})" if duration else ""))
+            else:
+                lines.append(f"- {activity}")
+    lines.extend(
+        [
+            f"Assessment: {lesson_data.get('assessment') or ''}",
+            f"Homework: {lesson_data.get('homework') or ''}",
+            f"Teacher Notes: {lesson_data.get('teacher_notes') or ''}",
+        ]
+    )
+    return "\n".join(line for line in lines if line and str(line).strip())
+
+
+async def _audio_export_response(
+    text: str,
+    language: Optional[str],
+    voice: Optional[str],
+    filename_stem: str,
+) -> Response:
+    result = await _speech_registry.synthesize(text, language=language, voice=voice)
+    fmt = (result.format or "mp3").lower()
+    media_type = _AUDIO_MEDIA_TYPES.get(fmt, f"audio/{fmt}")
+    filename = f"{filename_stem}.{fmt}"
+    return Response(
+        content=result.audio_bytes,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/quiz/{quiz_id}")
 async def export_quiz(
     quiz_id: str,
-    format: str = Query("docx", pattern="^(docx|pdf)$"),
+    format: str = Query("docx", pattern="^(docx|pdf|audio)$"),
+    language: Optional[str] = Query(None),
+    voice: Optional[str] = Query(None),
     session: AsyncSession = Depends(get_session),
 ):
     from uuid import UUID
@@ -54,6 +129,14 @@ async def export_quiz(
             for q in questions
         ]
 
+        if format == "audio":
+            return await _audio_export_response(
+                _quiz_audio_text(quiz_data, questions_data),
+                language,
+                voice,
+                f"quiz_{quiz_id}",
+            )
+
         if format == "docx":
             content = export_quiz_to_docx(quiz_data, questions_data)
             media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -78,7 +161,9 @@ async def export_quiz(
 @router.get("/lesson-plan/{lesson_id}")
 async def export_lesson_plan(
     lesson_id: str,
-    format: str = Query("docx", pattern="^(docx|pdf)$"),
+    format: str = Query("docx", pattern="^(docx|pdf|audio)$"),
+    language: Optional[str] = Query(None),
+    voice: Optional[str] = Query(None),
     session: AsyncSession = Depends(get_session),
 ):
     from uuid import UUID
@@ -106,6 +191,14 @@ async def export_lesson_plan(
             "homework": lesson.homework,
             "teacher_notes": lesson.teacher_notes,
         }
+
+        if format == "audio":
+            return await _audio_export_response(
+                _lesson_plan_audio_text(lesson_data),
+                language,
+                voice,
+                f"lesson_plan_{lesson_id}",
+            )
 
         if format == "docx":
             content = export_lesson_plan_to_docx(lesson_data)

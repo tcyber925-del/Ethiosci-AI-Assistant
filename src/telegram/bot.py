@@ -1,5 +1,7 @@
+# ruff: noqa: I001
 import asyncio
 import html
+import io
 import random
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -8,6 +10,7 @@ import httpx
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -63,11 +66,13 @@ from src.telegram.keyboards import (
     subject_keyboard,
     teacher_tools_keyboard,
     tf_keyboard,
+    voice_menu_keyboard,
 )
 from src.telegram.quiz_voice import handle_quiz_voice_answer
 from src.telegram.voice_handler import handle_voice_message
 from src.utils.svg_render import render_svg_to_png
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from src.voice.catalog import get_voice, is_valid_voice, voice_language
+from src.voice.providers import speech_registry as _speech_registry
 
 logger = structlog.get_logger()
 conversation_service = _ConversationService()
@@ -1574,6 +1579,29 @@ async def _send_quiz_question(update: Update, context, msg=None, new_message=Fal
         await _reply_long(
             update.effective_message, text, reply_markup=reply_markup, parse_mode="HTML"
         )
+    await _speak_quiz_question(update, context, q)
+
+
+async def _speak_quiz_question(update: Update, context, q: dict) -> None:
+    """Read the quiz question aloud when voice quiz mode is enabled."""
+    user_data = context.user_data or {}
+    if not user_data.get("voice_quiz_mode"):
+        return
+    text = (q.get("question_text") or "").strip()
+    if not text:
+        return
+    lang = _lang(context)
+    voice_id = user_data.get("voice_id")
+    tts_language = voice_language(voice_id) or ("am" if lang == "am" else "en")
+    try:
+        result = await _speech_registry.synthesize(text, language=tts_language, voice=voice_id)
+        audio = io.BytesIO(result.audio_bytes)
+        audio.name = f"quiz_question.{result.format or 'mp3'}"
+        message = update.effective_message
+        if message and hasattr(message, "reply_voice"):
+            await message.reply_voice(voice=audio)
+    except Exception as exc:
+        logger.warning("quiz_voice_synthesis_failed", error=str(exc))
 
 
 def _calculate_quiz_xp(pct: int) -> int:
@@ -2321,6 +2349,89 @@ async def handle_language_select(update: Update, context):
         t("language.set", _lang(context), name=name),
         reply_markup=main_menu_keyboard(_effective_socratic_mode(context), language=_lang(context)),
     )
+
+
+async def voice_command(update: Update, context):
+    lang = _lang(context)
+    user_data = context.user_data or {}
+    current_voice = user_data.get("voice_id")
+    voice = get_voice(current_voice)
+    current_label = voice.label() if voice else "Default"
+    text = (
+        t("voice.title", lang)
+        + "\n"
+        + t("voice.current", lang, voice=current_label)
+        + "\n\n"
+        + t("voice.menu_hint", lang)
+    )
+    await update.message.reply_text(
+        text,
+        reply_markup=voice_menu_keyboard(
+            lang,
+            current_voice=current_voice,
+            voice_quiz_mode=bool(user_data.get("voice_quiz_mode")),
+        ),
+    )
+
+
+async def handle_voice_menu(update: Update, context):
+    query = update.callback_query
+    await query.answer()
+    lang = _lang(context)
+    user_data = context.user_data or {}
+    await query.message.reply_text(
+        t("voice.choose", lang),
+        reply_markup=voice_menu_keyboard(
+            lang,
+            current_voice=user_data.get("voice_id"),
+            voice_quiz_mode=bool(user_data.get("voice_quiz_mode")),
+        ),
+    )
+
+
+async def handle_voice_select(update: Update, context):
+    query = update.callback_query
+    await query.answer()
+    lang = _lang(context)
+    voice_id = (query.data or "").split(":", 1)[-1]
+    if not is_valid_voice(voice_id):
+        await query.message.reply_text(t("error_generic", lang))
+        return
+    if context.user_data is None:
+        context.user_data = {}
+    context.user_data["voice_id"] = voice_id
+    voice = get_voice(voice_id)
+    label = voice.label() if voice else voice_id
+    text = t("voice.set", lang, voice=label)
+    markup = voice_menu_keyboard(
+        lang,
+        current_voice=voice_id,
+        voice_quiz_mode=bool(context.user_data.get("voice_quiz_mode")),
+    )
+    try:
+        await query.edit_message_text(text, reply_markup=markup)
+    except Exception:
+        await query.message.reply_text(text, reply_markup=markup)
+
+
+async def handle_voice_quiz_toggle(update: Update, context):
+    query = update.callback_query
+    await query.answer()
+    lang = _lang(context)
+    if context.user_data is None:
+        context.user_data = {}
+    enabled = not bool(context.user_data.get("voice_quiz_mode"))
+    context.user_data["voice_quiz_mode"] = enabled
+    text = t("voice.quiz_enabled_msg" if enabled else "voice.quiz_disabled_msg", lang)
+    markup = voice_menu_keyboard(
+        lang,
+        current_voice=context.user_data.get("voice_id"),
+        voice_quiz_mode=enabled,
+    )
+    try:
+        await query.edit_message_text(text, reply_markup=markup)
+    except Exception:
+        await query.message.reply_text(text, reply_markup=markup)
 
 
 async def handle_socratic_toggle(update: Update, context):
@@ -3540,6 +3651,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("grade", grade_command))
     app.add_handler(CommandHandler("subject", subject_command))
     app.add_handler(CommandHandler("language", language_command))
+    app.add_handler(CommandHandler("voice", voice_command))
     app.add_handler(CommandHandler("model", model_command))
     app.add_handler(CommandHandler("socratic", socratic_command))
     app.add_handler(CommandHandler("hint", hint_command))
@@ -3728,6 +3840,9 @@ def build_app() -> Application:
     app.add_handler(CallbackQueryHandler(handle_progress, pattern="^progress$"))
     app.add_handler(CallbackQueryHandler(handle_language, pattern="^language$"))
     app.add_handler(CallbackQueryHandler(handle_language_select, pattern="^lang_"))
+    app.add_handler(CallbackQueryHandler(handle_voice_menu, pattern="^voice_menu$"))
+    app.add_handler(CallbackQueryHandler(handle_voice_select, pattern="^voice_select:"))
+    app.add_handler(CallbackQueryHandler(handle_voice_quiz_toggle, pattern="^voice_quiz_toggle$"))
     app.add_handler(CallbackQueryHandler(handle_subject, pattern="^subject_"))
     app.add_handler(CallbackQueryHandler(help_command, pattern="^help$"))
     app.add_handler(CallbackQueryHandler(menu, pattern="^menu$"))

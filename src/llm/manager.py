@@ -3,8 +3,9 @@ from collections.abc import AsyncGenerator
 
 import structlog
 
-from src.config import settings
+from src.config import get_addis_api_key, settings
 from src.llm.circuit_breaker import CircuitBreaker
+from src.llm.providers.addis_ai import AddisAIProvider
 from src.llm.providers.anthropic_provider import AnthropicProvider
 from src.llm.providers.base import LLMProvider
 from src.llm.providers.ollama import OllamaProvider
@@ -37,6 +38,11 @@ class ProviderManager:
         """Initialize all configured providers."""
         ollama = OllamaProvider()
         self._providers["ollama"] = ollama
+
+        # Addis AI sits after Ollama and before OpenRouter when configured.
+        if get_addis_api_key():
+            self._providers["addis"] = AddisAIProvider()
+            self._fallback_chain.append("addis")
 
         self._providers["openrouter"] = OpenRouterProvider()
         if settings.openrouter_api_key:

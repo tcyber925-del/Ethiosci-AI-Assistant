@@ -54,6 +54,8 @@ services:
         sync: false
       - key: INTERNAL_API_KEY
         sync: false
+      - key: ADDIS_AI_API_KEY
+        sync: false
       - key: ADDIS_API_KEY
         sync: false
       - key: OLLAMA_API_KEY
@@ -97,10 +99,22 @@ envVarGroups:
         value: ollama/gpt-oss:20b # OpenRouter has no credits; judge runs on Ollama cloud
       - key: JINA_API_KEY
         sync: false
+      - key: ADDIS_AI_BASE_URL
+        value: https://api.addisassistant.com
       - key: ADDIS_BASE_URL
         value: https://api.addisassistant.com
+      - key: ADDIS_AI_CHAT_MODEL
+        value: Addis-፩-አሌፍ
+      - key: ADDIS_AI_TARGET_LANGUAGE
+        value: am
+      - key: ADDIS_AI_REALTIME_URL
+        value: wss://relay.addisassistant.com/ws
+      - key: ADDIS_AI_REALTIME_MODEL
+        value: አሌፍ-1.2-realtime-audio
       - key: ADDIS_TTS_VOICE_AM
         value: am-hamen
+      - key: ADDIS_TTS_VOICE_OM
+        value: om-bikila
       - key: ADDIS_TTS_OUTPUT_FORMAT
         value: mp3_44100
       - key: STORE_BACKEND
