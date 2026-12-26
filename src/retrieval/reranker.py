@@ -23,10 +23,11 @@ BACKEND_CROSS_ENCODER = "cross_encoder"
 BACKEND_JINA = "jina"
 BACKEND_NONE = "none"
 
-_cross_encoder_model = None
-# A failed import or model load is not retried: otherwise a broken install
-# logs an error and pays the import cost on every retrieval.
-_cross_encoder_failed = False
+_cross_encoder_models: dict[str, object] = {}
+# Missing dependencies / import failures are permanent for that model name, so
+# they are cached. Transient model-load errors are not cached: the next call
+# retries, and a failure for one model cannot disable another model.
+_cross_encoder_failed_models: set[str] = set()
 
 
 def cross_encoder_available() -> bool:
@@ -84,46 +85,52 @@ def log_reranker_backend() -> str:
 
 
 def reset_cross_encoder_cache() -> None:
-    """Drop the cached model and negative result (tests, or after config changes)."""
-    global _cross_encoder_model, _cross_encoder_failed
-    _cross_encoder_model = None
-    _cross_encoder_failed = False
+    """Drop cached models and negative results (tests, or after config changes)."""
+    _cross_encoder_models.clear()
+    _cross_encoder_failed_models.clear()
 
 
 def _get_or_create_cross_encoder(model_name: str = DEFAULT_RERANKER_MODEL):
-    global _cross_encoder_model, _cross_encoder_failed
     if not settings.enable_reranker:
         logger.debug("reranker_disabled_by_config")
         return None
-    if _cross_encoder_model is None and not _cross_encoder_failed:
-        if not cross_encoder_available():
-            _cross_encoder_failed = True
-            logger.warning(
-                "reranker_cross_encoder_unavailable",
-                reason="sentence_transformers is not installed",
-                gateway_backend=gateway_reranker_backend(),
-            )
-            return None
-        try:
-            from sentence_transformers import CrossEncoder
-
-            _cross_encoder_model = CrossEncoder(model_name)
-            logger.info(
-                "reranker_model_loaded",
-                model=model_name,
-                backend=BACKEND_CROSS_ENCODER,
-            )
-        except ImportError:
-            _cross_encoder_failed = True
-            logger.warning(
-                "reranker_cross_encoder_unavailable",
-                reason="sentence_transformers import failed",
-                gateway_backend=gateway_reranker_backend(),
-            )
-        except Exception as e:
-            _cross_encoder_failed = True
-            logger.error("reranker_model_load_error", error=str(e))
-    return _cross_encoder_model
+    cached = _cross_encoder_models.get(model_name)
+    if cached is not None:
+        return cached
+    if model_name in _cross_encoder_failed_models:
+        return None
+    if not cross_encoder_available():
+        _cross_encoder_failed_models.add(model_name)
+        logger.warning(
+            "reranker_cross_encoder_unavailable",
+            model=model_name,
+            reason="sentence_transformers is not installed",
+            gateway_backend=gateway_reranker_backend(),
+        )
+        return None
+    try:
+        from sentence_transformers import CrossEncoder
+    except ImportError:
+        _cross_encoder_failed_models.add(model_name)
+        logger.warning(
+            "reranker_cross_encoder_unavailable",
+            model=model_name,
+            reason="sentence_transformers import failed",
+            gateway_backend=gateway_reranker_backend(),
+        )
+        return None
+    try:
+        model = CrossEncoder(model_name)
+    except Exception as e:
+        logger.error("reranker_model_load_error", model=model_name, error=str(e))
+        return None
+    _cross_encoder_models[model_name] = model
+    logger.info(
+        "reranker_model_loaded",
+        model=model_name,
+        backend=BACKEND_CROSS_ENCODER,
+    )
+    return model
 
 
 class Reranker:

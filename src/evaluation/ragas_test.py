@@ -31,9 +31,11 @@ def _module_available(name: str) -> bool:
 def eval_path() -> str:
     """Return the evaluation path that will run: ``"ragas"`` or ``"heuristic"``.
 
-    Ragas and datasets are optional (the ``eval`` extra). When they are not
-    installed the harness falls back to heuristic scoring, which cannot measure
-    context recall or precision.
+    Ragas and datasets are optional, undeclared dependencies (installed on
+    demand). When they are not installed the harness falls back to heuristic
+    scoring, which cannot measure context recall or precision. A runtime
+    failure inside Ragas is reported as ``error`` rather than mislabelled as
+    a missing dependency.
     """
     if _module_available("ragas") and _module_available("datasets"):
         return "ragas"
@@ -135,7 +137,11 @@ async def evaluate_with_ragas(
             context_recall,
             faithfulness,
         )
-
+    except ImportError as exc:
+        fallback = _heuristic_eval(questions, answers, contexts, ground_truths)
+        fallback["fallback_reason"] = f"ragas or datasets unavailable: {exc}"
+        return fallback
+    try:
         data = {
             "question": questions,
             "answer": answers,
@@ -154,10 +160,6 @@ async def evaluate_with_ragas(
             "context_precision": result.get("context_precision", 0),
             "method": "ragas",
         }
-    except ImportError as exc:
-        fallback = _heuristic_eval(questions, answers, contexts, ground_truths)
-        fallback["fallback_reason"] = f"ragas or datasets unavailable: {exc}"
-        return fallback
     except Exception as e:
         return {"error": str(e), "method": "error"}
 
