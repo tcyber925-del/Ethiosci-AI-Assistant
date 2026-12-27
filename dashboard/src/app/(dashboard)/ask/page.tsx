@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import Link from 'next/link'
-import { Send, MessageSquare, BookOpen, Loader2, ClipboardCheck, Mic, Square, Volume2, Plus } from 'lucide-react'
+import { Send, MessageSquare, Loader2, ClipboardCheck, Mic, Square, Volume2, Plus } from 'lucide-react'
 import MarkdownRenderer from '@/components/MarkdownRenderer'
 import ModelSelector from '@/components/ModelSelector'
 import { CopyButton } from '@/components/CopyButton'
@@ -17,6 +17,7 @@ import { VoiceRecorderButton } from '@/components/VoiceRecorderButton'
 import { AudioPlayer, type AudioPlayerHandle } from '@/components/AudioPlayer'
 import { WaveAnimation } from '@/components/WaveAnimation'
 import { ErrorAlert } from '@/components/ui/errors'
+import { Citation } from '@/components/ui/Citation'
 import { getToken, getUserId, initAuth, isAuthenticated } from '@/lib/auth'
 import { streamFetch } from '@/lib/fetch'
 import { useVoiceTurn } from '@/hooks/useVoiceTurn'
@@ -238,7 +239,7 @@ export default function AskPage() {
             <button
               onClick={() => setMode('graph')}
               className={`px-3 py-2 text-xs font-medium transition-colors ${
-                mode === 'graph' ? 'bg-v2-accent text-v2-text-primary' : 'bg-v2-bg text-v2-text-muted hover:text-v2-text-primary'
+                mode === 'graph' ? 'bg-v2-accent text-v2-on-accent' : 'bg-v2-bg text-v2-text-muted hover:text-v2-text-primary'
               }`}
             >
               {ta('graph_mode')}
@@ -246,7 +247,7 @@ export default function AskPage() {
             <button
               onClick={() => setMode('chat')}
               className={`px-3 py-2 text-xs font-medium transition-colors ${
-                mode === 'chat' ? 'bg-v2-accent text-v2-text-primary' : 'bg-v2-bg text-v2-text-muted hover:text-v2-text-primary'
+                mode === 'chat' ? 'bg-v2-accent text-v2-on-accent' : 'bg-v2-bg text-v2-text-muted hover:text-v2-text-primary'
               }`}
             >
               {ta('chat_mode')}
@@ -271,7 +272,7 @@ export default function AskPage() {
           </Link>
           <button
             onClick={handleNewChat}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-v2-accent text-v2-text-primary rounded-lg hover:opacity-90 transition-opacity"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-v2-accent text-v2-on-accent rounded-lg hover:opacity-90 transition-opacity"
           >
             <Plus className="w-3.5 h-3.5" />
             {ta('new_chat')}
@@ -306,13 +307,13 @@ export default function AskPage() {
               disabled={turn.state === 'processing'}
               className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-lg text-sm font-medium transition-all ${
                 turn.state === 'recording'
-                  ? 'bg-red-500 text-white animate-pulse'
+                  ? 'bg-v2-error text-white animate-pulse'
                   : turn.state === 'speaking'
-                    ? 'bg-green-500 text-white'
+                    ? 'bg-v2-success text-white'
                     : turn.state === 'processing'
                       ? 'bg-v2-accent/10 text-v2-text-muted'
                       : turn.state === 'error'
-                        ? 'bg-red-500/10 text-red-500'
+                        ? 'bg-v2-error/10 text-v2-error'
                         : 'bg-v2-accent/10 text-v2-accent hover:bg-v2-accent/20'
               }`}
             >
@@ -358,14 +359,14 @@ export default function AskPage() {
               placeholder={isListening || turn.state === 'recording' ? ta('listening') : ta('example_placeholder')}
               className={`flex-1 w-full px-4 py-3 border rounded-lg text-sm bg-v2-surface text-v2-text-primary focus:outline-none focus:ring-1 focus:ring-v2-accent ${
                 isListening || turn.state === 'recording' ? 'border-v2-accent border-dashed' : 'border-v2-border'
-              } ${turn.state === 'speaking' ? 'border-green-500/50' : ''}`}
+              } ${turn.state === 'speaking' ? 'border-v2-success/50' : ''}`}
             />
           </div>
           <button
             data-ask-button
             onClick={askQuestion}
             disabled={loading || !question.trim() || turn.state !== 'idle'}
-            className="px-6 py-3 bg-v2-accent text-v2-text-primary rounded-lg text-sm font-medium hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-opacity"
+            className="px-6 py-3 bg-v2-accent text-v2-on-accent rounded-lg text-sm font-medium hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-opacity"
           >
             {loading ? <><Loader2 className="w-4 h-4 animate-spin" /> {ta('thinking')}...</> : <><Send className="w-4 h-4" /> {ta('ask_button')}</>}
           </button>
@@ -435,9 +436,7 @@ export default function AskPage() {
               <p className="text-xs text-v2-text-muted font-medium mb-2">{ta('sources')}</p>
               <div className="flex flex-wrap gap-2">
                 {sources.map((s, i) => (
-                  <span key={i} className="inline-flex items-center gap-1 px-2.5 py-1 bg-v2-accent/10 text-v2-accent rounded-full text-xs">
-                    <BookOpen className="w-3 h-3" /> {s}
-                  </span>
+                  <Citation key={i} raw={s} subject={subject} />
                 ))}
               </div>
             </div>

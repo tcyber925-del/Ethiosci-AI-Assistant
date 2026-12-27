@@ -63,11 +63,11 @@ export default function AdminQuizDetailPage() {
   }
 
   if (error) return <ErrorState error={error} onRetry={() => void load()} />
-  if (!quiz) return <p className="text-gray-500">{tcommon('loading')}</p>
+  if (!quiz) return <p className="text-v2-text-secondary">{tcommon('loading')}</p>
 
   return (
     <div>
-      <button onClick={() => router.push('/admin/content')} className="text-blue-600 hover:underline mb-4 inline-block">&larr; {tc('back_to_content')}</button>
+      <button onClick={() => router.push('/admin/content')} className="text-v2-info hover:underline mb-4 inline-block">&larr; {tc('back_to_content')}</button>
       <h1 className="text-2xl font-bold mb-4">{quiz.title}</h1>
       {actionError && (
         <div className="mb-4">
@@ -77,12 +77,12 @@ export default function AdminQuizDetailPage() {
       <div className="grid grid-cols-2 gap-4 mb-6">
         <div><strong>{tc('grade_label')}</strong> {quiz.grade_level}</div>
         <div><strong>{tc('topic')}</strong> {quiz.topic}</div>
-        <div><strong>{tc('status_label')}</strong> <span className={`px-2 py-0.5 rounded text-xs ${quiz.status === 'published' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'}`}>{quiz.status}</span></div>
+        <div><strong>{tc('status_label')}</strong> <span className={`px-2 py-0.5 rounded text-xs ${quiz.status === 'published' ? 'bg-v2-success text-v2-success' : 'bg-v2-warning text-v2-warning'}`}>{quiz.status}</span></div>
         <div><strong>{tc('model')}</strong> {quiz.model_used}</div>
         <div><strong>{tc('questions')}</strong> {quiz.question_count}</div>
         <div><strong>{tc('created_label')}</strong> {quiz.created_at ? new Date(quiz.created_at).toLocaleDateString(locale) : '-'}</div>
       </div>
-      <button onClick={toggleStatus} className={`px-4 py-2 rounded text-white ${quiz.status === 'published' ? 'bg-red-600' : 'bg-green-600'}`}>
+      <button onClick={toggleStatus} className={`px-4 py-2 rounded text-white ${quiz.status === 'published' ? 'bg-v2-error' : 'bg-v2-success'}`}>
         {quiz.status === 'published' ? tc('archive_quiz') : tc('publish_quiz')}
       </button>
       <h2 className="text-xl font-semibold mt-8 mb-4">{tc('questions_heading')}</h2>
@@ -91,17 +91,17 @@ export default function AdminQuizDetailPage() {
         return (
           <div key={q.id} className="border rounded p-4 mb-3">
             <p className="font-medium">{i + 1}. {q.question_text}</p>
-            <p className="text-sm text-gray-500 mt-1">{tc('type')} {q.question_type} | {tc('difficulty')} {q.difficulty}</p>
+            <p className="text-sm text-v2-text-secondary mt-1">{tc('type')} {q.question_type} | {tc('difficulty')} {q.difficulty}</p>
             {opts && opts.length > 0 && (
               <ul className="mt-2 space-y-1">
                 {opts.map((opt: string, j: number) => (
-                  <li key={j} className={`text-sm ${opt === q.correct_answer ? 'text-green-700 font-medium' : ''}`}>
+                  <li key={j} className={`text-sm ${opt === q.correct_answer ? 'text-v2-success font-medium' : ''}`}>
                     {opt === q.correct_answer ? '✓ ' : ''}{opt}
                   </li>
                 ))}
               </ul>
             )}
-            {q.explanation && <p className="text-sm text-gray-600 mt-2 italic">{q.explanation}</p>}
+            {q.explanation && <p className="text-sm text-v2-text-secondary mt-2 italic">{q.explanation}</p>}
           </div>
         )
       })}

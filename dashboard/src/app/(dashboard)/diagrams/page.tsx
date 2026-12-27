@@ -497,22 +497,22 @@ export default function DiagramsPage() {
                   <div key={label.id} className="flex items-center gap-3">
                     <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${
                       isConfirmed
-                        ? 'bg-green-500/20 text-green-400'
+                        ? 'bg-v2-success/20 text-v2-success'
                         : 'bg-primary/20 text-primary'
                     }`}>
                       {i + 1}
                     </span>
                     {isConfirmed ? (
-                      <div className="flex-1 px-3 py-2 rounded-lg text-sm bg-green-500/10 border border-green-500/30 text-green-400 flex items-center gap-2">
+                      <div className="flex-1 px-3 py-2 rounded-lg text-sm bg-v2-success/10 border border-v2-success/30 text-v2-success flex items-center gap-2">
                         <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
                         <span className="font-medium">{labelInputs[label.id]}</span>
-                        <span className="text-xs text-green-400/60 ml-auto">{td('confirmed')}</span>
+                        <span className="text-xs text-v2-success/60 ml-auto">{td('confirmed')}</span>
                       </div>
                     ) : isRevealed ? (
                       <div className={`flex-1 px-3 py-2 rounded-lg text-sm border ${
                         isCorrect
-                          ? 'bg-green-500/10 border-green-500/30 text-green-400'
-                          : 'bg-red-500/10 border-red-500/30 text-red-400'
+                          ? 'bg-v2-success/10 border-v2-success/30 text-v2-success'
+                          : 'bg-v2-error/10 border-v2-error/30 text-v2-error'
                       }`}>
                         <div className="flex items-center gap-2">
                           {isCorrect ? (
@@ -524,7 +524,7 @@ export default function DiagramsPage() {
                             {valResult?.submitted_text || td('empty_label')}
                           </span>
                           {!isCorrect && (
-                            <span className="text-green-400 ml-1">
+                            <span className="text-v2-success ml-1">
                               → {valResult?.correct_text}
                             </span>
                           )}

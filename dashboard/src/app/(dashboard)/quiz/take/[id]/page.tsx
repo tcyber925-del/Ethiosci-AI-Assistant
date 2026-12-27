@@ -165,11 +165,11 @@ export default function QuizTakePage() {
               <div
                 key={fb.question_id}
                 className={`rounded-[20px] border p-5 ${
-                  fb.correct ? 'border-green-500/20 bg-green-500/5' : 'border-red-500/20 bg-red-500/5'
+                  fb.correct ? 'border-v2-success/20 bg-v2-success/5' : 'border-v2-error/20 bg-v2-error/5'
                 }`}
               >
                 <div className="flex items-start gap-3">
-                  <div className={`p-1 rounded-full ${fb.correct ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                  <div className={`p-1 rounded-full ${fb.correct ? 'bg-v2-success/20 text-v2-success' : 'bg-v2-error/20 text-v2-error'}`}>
                     {fb.correct ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}
                   </div>
                   <div className="flex-1">
@@ -178,10 +178,10 @@ export default function QuizTakePage() {
                     </p>
                     <MarkdownRenderer content={q.question_text} className="text-sm text-v2-text-primary font-medium mb-2" />
                     <p className="text-xs text-v2-text-muted">
-                      {t('your_answer')}: <span className={fb.correct ? 'text-green-400' : 'text-red-400'}>{answers[q.id]}</span>
+                      {t('your_answer')}: <span className={fb.correct ? 'text-v2-success' : 'text-v2-error'}>{answers[q.id]}</span>
                     </p>
                     {!fb.correct && (
-                      <p className="text-xs text-green-400 mt-1">
+                      <p className="text-xs text-v2-success mt-1">
                         {t('correct_answer')}: {fb.correct_answer}
                       </p>
                     )}
@@ -203,7 +203,7 @@ export default function QuizTakePage() {
         <div className="flex gap-3 justify-center">
           <Link
             href="/ask"
-            className="px-6 py-3 bg-v2-accent text-v2-text-primary rounded-lg text-sm font-medium"
+            className="px-6 py-3 bg-v2-accent text-v2-on-accent rounded-lg text-sm font-medium"
           >
             {t('continue_learning')}
           </Link>
@@ -326,7 +326,7 @@ export default function QuizTakePage() {
           <button
             onClick={submitQuiz}
             disabled={!allAnswered || submitting}
-            className="flex items-center gap-2 px-6 py-2 bg-v2-accent text-v2-text-primary rounded-lg text-sm font-medium disabled:opacity-50"
+            className="flex items-center gap-2 px-6 py-2 bg-v2-accent text-v2-on-accent rounded-lg text-sm font-medium disabled:opacity-50"
           >
             {submitting ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('submitting')}</> : t('submit')}
           </button>

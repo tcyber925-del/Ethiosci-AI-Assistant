@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { getToken } from '@/lib/auth'
 import LanguageSwitcher from '@/components/LanguageSwitcher'
 import TeacherBanner from '@/components/landing/TeacherBanner'
+import { anton, spaceGrotesk, spaceMono } from './fonts'
 
 /**
  * `(marketing)` shell: the generated design's sticky nav (compact on scroll,
@@ -42,7 +43,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
   }, [])
 
   return (
-    <div className="mk-surface flex min-h-screen flex-col bg-ink text-white selection:bg-mint selection:text-ink">
+    <div className={`mk-surface ${anton.variable} ${spaceGrotesk.variable} ${spaceMono.variable} flex min-h-screen flex-col bg-ink text-white selection:bg-mint selection:text-ink`}>
       <TeacherBanner />
 
       <header

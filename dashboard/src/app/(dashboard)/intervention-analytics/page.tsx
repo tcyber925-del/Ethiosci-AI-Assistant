@@ -141,11 +141,11 @@ export default function InterventionAnalyticsPage() {
                 {trends.length > 0 ? (
                   <ResponsiveContainer width="100%" height={260}>
                     <BarChart data={trends}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
-                      <XAxis dataKey="period" tick={{ fill: '#949494', fontSize: 10 }} />
-                      <YAxis tick={{ fill: '#949494', fontSize: 10 }} domain={[0, 100]} />
-                      <Tooltip contentStyle={{ backgroundColor: '#2d2d2d', borderColor: 'rgba(255,255,255,0.2)' }} />
-                      <Bar dataKey="avg_effectiveness" fill="#3cffd0" name={t('chart_avg')} radius={[4, 4, 0, 0]} />
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--v2-border)" />
+                      <XAxis dataKey="period" tick={{ fill: 'var(--v2-text-secondary)', fontSize: 10 }} />
+                      <YAxis tick={{ fill: 'var(--v2-text-secondary)', fontSize: 10 }} domain={[0, 100]} />
+                      <Tooltip contentStyle={{ backgroundColor: 'var(--v2-surface)', borderColor: 'var(--v2-border)', color: 'var(--v2-text-primary)' }} />
+                      <Bar dataKey="avg_effectiveness" fill="var(--v2-accent)" name={t('chart_avg')} radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 ) : (

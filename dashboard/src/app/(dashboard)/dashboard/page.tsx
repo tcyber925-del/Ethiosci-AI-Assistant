@@ -36,12 +36,12 @@ const statCards = [
 ]
 
 const colorMap: Record<string, string> = {
-  blue: 'bg-blue-500/10 text-blue-400',
-  green: 'bg-green-500/10 text-green-400',
-  purple: 'bg-purple-500/10 text-purple-400',
-  orange: 'bg-orange-500/10 text-orange-400',
-  indigo: 'bg-indigo-500/10 text-indigo-400',
-  teal: 'bg-teal-500/10 text-teal-400',
+  blue: 'bg-v2-info/10 text-v2-info',
+  green: 'bg-v2-success/10 text-v2-success',
+  purple: 'bg-v2-purple/10 text-v2-purple',
+  orange: 'bg-v2-warning/10 text-v2-warning',
+  indigo: 'bg-v2-info/10 text-v2-info',
+  teal: 'bg-v2-success/10 text-v2-success',
 }
 
 export default function Dashboard() {
@@ -153,11 +153,11 @@ export default function Dashboard() {
           {chartData.length > 0 ? (
             <ResponsiveContainer width="100%" height={220}>
               <LineChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#2a3454" />
-                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#8896b8' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#8896b8' }} unit="ms" />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--v2-border)" />
+                <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'var(--v2-text-secondary)' }} />
+                <YAxis tick={{ fontSize: 11, fill: 'var(--v2-text-secondary)' }} unit="ms" />
                 <Tooltip />
-                <Line type="monotone" dataKey="latency" stroke="#34d399" strokeWidth={2} dot={{ r: 3, fill: '#34d399' }} />
+                <Line type="monotone" dataKey="latency" stroke="var(--v2-accent)" strokeWidth={2} dot={{ r: 3, fill: 'var(--v2-accent)' }} />
               </LineChart>
             </ResponsiveContainer>
           ) : (
@@ -168,13 +168,13 @@ export default function Dashboard() {
           <h2 className="text-heading text-foreground mb-5">{t('request_status')}</h2>
           {logs.length > 0 ? (
             <div className="space-y-3">
-              <div className="flex items-center justify-between p-3 rounded-lg bg-green-500/10">
-                <span className="text-subhead text-green-400">{t('success')}</span>
-                <span className="text-display text-green-400">{successCount}</span>
+              <div className="flex items-center justify-between p-3 rounded-lg bg-v2-success/10">
+                <span className="text-subhead text-v2-success">{t('success')}</span>
+                <span className="text-display text-v2-success">{successCount}</span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-lg bg-red-500/10">
-                <span className="text-subhead text-red-400">{t('failed')}</span>
-                <span className="text-display text-red-400">{failCount}</span>
+              <div className="flex items-center justify-between p-3 rounded-lg bg-v2-error/10">
+                <span className="text-subhead text-v2-error">{t('failed')}</span>
+                <span className="text-display text-v2-error">{failCount}</span>
               </div>
               <div className="flex items-center justify-between p-3 rounded-lg bg-border/50">
                 <span className="text-subhead text-foreground-muted">{t('success_rate')}</span>

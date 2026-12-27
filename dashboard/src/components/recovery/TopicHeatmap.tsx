@@ -48,10 +48,10 @@ export function TopicHeatmap({ history }: TopicHeatmapProps) {
 
   const getColor = (mastery: number) => {
     const ratio = mastery / maxAvg
-    if (ratio < 0.25) return 'bg-red-500/20'
-    if (ratio < 0.5) return 'bg-orange-500/30'
-    if (ratio < 0.75) return 'bg-yellow-500/40'
-    return 'bg-green-500/40'
+    if (ratio < 0.25) return 'bg-v2-error/20'
+    if (ratio < 0.5) return 'bg-v2-warning/30'
+    if (ratio < 0.75) return 'bg-v2-warning/40'
+    return 'bg-v2-success/40'
   }
 
   const dayFromDate = (date: string) => {
@@ -77,10 +77,10 @@ export function TopicHeatmap({ history }: TopicHeatmapProps) {
       </div>
       <div className="flex items-center gap-2 mt-2 text-xs text-foreground-muted">
         <span>{t('heatmap_less')}</span>
-        <div className="w-3 h-3 rounded bg-red-500/20" />
-        <div className="w-3 h-3 rounded bg-orange-500/30" />
-        <div className="w-3 h-3 rounded bg-yellow-500/40" />
-        <div className="w-3 h-3 rounded bg-green-500/40" />
+        <div className="w-3 h-3 rounded bg-v2-error/20" />
+        <div className="w-3 h-3 rounded bg-v2-warning/30" />
+        <div className="w-3 h-3 rounded bg-v2-warning/40" />
+        <div className="w-3 h-3 rounded bg-v2-success/40" />
         <span>{t('heatmap_more')}</span>
         <span className="ml-auto">{t('last_28_days')}</span>
       </div>

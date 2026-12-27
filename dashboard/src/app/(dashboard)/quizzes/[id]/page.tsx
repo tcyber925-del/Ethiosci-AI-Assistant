@@ -101,7 +101,7 @@ export default function QuizDetailPage() {
             </>
           )}
           {quiz.status === 'published' && (
-            <span className="px-4 py-2 text-sm bg-green-500/10 text-green-400 rounded-lg font-medium">{t('published')}</span>
+            <span className="px-4 py-2 text-sm bg-v2-success/10 text-v2-success rounded-lg font-medium">{t('published')}</span>
           )}
         </div>
       </div>
@@ -129,9 +129,9 @@ export default function QuizDetailPage() {
                   <div className="flex items-center gap-2 mb-1">
                     <span className="text-xs font-medium text-foreground-muted uppercase">{q.question_type}</span>
                     <span className={`text-xs px-2 py-0.5 rounded-full ${
-                      q.difficulty === 'easy' ? 'bg-green-500/10 text-green-400' :
-                      q.difficulty === 'hard' ? 'bg-red-500/10 text-red-400' :
-                      'bg-yellow-500/10 text-yellow-400'
+                      q.difficulty === 'easy' ? 'bg-v2-success/10 text-v2-success' :
+                      q.difficulty === 'hard' ? 'bg-v2-error/10 text-v2-error' :
+                      'bg-v2-warning/10 text-v2-warning'
                     }`}>{q.difficulty}</span>
                   </div>
                   <MarkdownRenderer content={q.question_text} className="text-foreground font-medium mb-2" />
@@ -139,7 +139,7 @@ export default function QuizDetailPage() {
                     <div className="space-y-1 mb-2">
                       {q.options.map((opt, j) => (
                         <div key={j} className={`text-sm px-3 py-1.5 rounded ${
-                          opt.startsWith(q.correct_answer) ? 'bg-green-500/10 text-green-400 font-medium' : 'text-foreground-muted'
+                          opt.startsWith(q.correct_answer) ? 'bg-v2-success/10 text-v2-success font-medium' : 'text-foreground-muted'
                         }`}>
                           {opt}
                         </div>

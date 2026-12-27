@@ -20,7 +20,7 @@ export function ErrorState({ error, title, onRetry, retrying, className = "" }: 
   if (!error) return null;
   return (
     <div role="alert" className={`text-center py-16 ${className}`}>
-      <AlertTriangle className="w-10 h-10 text-red-400 mx-auto mb-3" aria-hidden="true" />
+      <AlertTriangle className="w-10 h-10 text-v2-error mx-auto mb-3" aria-hidden="true" />
       <p className="font-medium text-foreground">{title ?? t("errors.error_title")}</p>
       <p className="text-foreground-muted mt-1">{message}</p>
       {onRetry && error.retryable && (

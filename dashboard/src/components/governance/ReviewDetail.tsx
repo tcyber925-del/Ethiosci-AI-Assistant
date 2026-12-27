@@ -34,9 +34,9 @@ export default function ReviewDetail({ item, onResolve }: ReviewDetailProps) {
   const [showModal, setShowModal] = useState(false)
 
   const scoreColor = (score: number) => {
-    if (score >= 0.7) return 'text-green-400'
-    if (score >= 0.4) return 'text-yellow-400'
-    return 'text-red-400'
+    if (score >= 0.7) return 'text-v2-success'
+    if (score >= 0.4) return 'text-v2-warning'
+    return 'text-v2-error'
   }
 
   return (

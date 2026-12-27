@@ -40,7 +40,7 @@ export function ProgressTrendGraph({ data, topic }: ProgressTrendGraphProps) {
 
   const firstVal = formatted[0].score
   const lastVal = formatted[formatted.length - 1].score
-  const trendColor = lastVal > firstVal ? '#22c55e' : lastVal < firstVal ? '#ef4444' : '#6b7280'
+  const trendColor = lastVal > firstVal ? 'var(--v2-success)' : lastVal < firstVal ? 'var(--v2-error)' : 'var(--v2-text-secondary)'
 
   return (
     <div className="w-full h-32">

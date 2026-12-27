@@ -17,10 +17,10 @@ interface ActivityItem {
 }
 
 const ICON_MAP: Record<string, { icon: typeof Zap; color: string }> = {
-  xp_event: { icon: Zap, color: 'text-yellow-400 bg-yellow-500/10' },
-  quiz_attempt: { icon: FileCheck, color: 'text-green-400 bg-green-500/10' },
-  tutor_session: { icon: MessageSquare, color: 'text-blue-400 bg-blue-500/10' },
-  achievement: { icon: Medal, color: 'text-purple-400 bg-purple-500/10' },
+  xp_event: { icon: Zap, color: 'text-v2-warning bg-v2-warning/10' },
+  quiz_attempt: { icon: FileCheck, color: 'text-v2-success bg-v2-success/10' },
+  tutor_session: { icon: MessageSquare, color: 'text-v2-info bg-v2-info/10' },
+  achievement: { icon: Medal, color: 'text-v2-purple bg-v2-purple/10' },
 }
 
 const DEFAULT_ICON = { icon: Zap, color: 'text-foreground-muted bg-border/50' }

@@ -5,10 +5,14 @@ import { marketing, marketingTypography, radii } from './src/styles/design-syste
  * Tailwind config.
  *
  * Converted from `tailwind.config.js` so the theme can import
- * `src/styles/design-system.ts` — the documented single source of truth for
- * tokens. Existing dashboard tokens (`v2-*`, `primary`, `accent`, font stacks)
- * are unchanged; the `ink`/`mint`/... block below is the `(marketing)` world.
+ * `src/styles/design-system.ts`. Dashboard tokens (`v2-*`) are the
+ * "Annotated Textbook" palette defined in `src/app/globals.css`; the legacy
+ * names (`primary`, `accent-gold/teal`, `foreground`…) are ALIASES of those
+ * tokens so older routes follow the palette without per-file edits. The
+ * `ink`/`mint`/... block below is the separate `(marketing)` world.
  */
+const alpha = (v: string) => `color-mix(in srgb, var(${v}) calc(100% * <alpha-value>), transparent)`;
+
 const config: Config = {
   content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
   theme: {
@@ -22,41 +26,42 @@ const config: Config = {
         'border-light': 'var(--v2-border-strong)',
         card: 'var(--v2-surface)',
         'card-hover': 'color-mix(in srgb, var(--v2-surface) 97%, var(--v2-text-primary) 3%)',
+        /* Legacy emerald `primary` retired: now an alias of the accent token, so
+           `bg-primary`, `text-primary`, `ring-primary/…` etc. resolve to manuscript red. */
         primary: {
-          DEFAULT: '#10b981',
-          50: '#ecfdf5',
-          100: '#d1fae5',
-          200: '#a7f3d0',
-          300: '#6ee7b7',
-          400: '#34d399',
-          500: '#10b981',
-          600: '#059669',
-          700: '#047857',
-          800: '#065f46',
-          900: '#064e3b',
-          hover: '#059669',
+          DEFAULT: alpha('--v2-accent'),
+          hover: alpha('--v2-accent-hover'),
         },
+        /* Legacy gamification names, mapped onto semantic tokens. */
         accent: {
-          gold: '#f59e0b',
-          teal: '#2dd4bf',
-          earth: '#a16207',
+          gold: alpha('--v2-warning'),   /* ochre seal */
+          teal: alpha('--v2-success'),   /* teff green */
         },
         /* DashboardV2 design tokens — alpha-compatible via color-mix */
         'v2-bg': 'color-mix(in srgb, var(--v2-bg) calc(100% * <alpha-value>), transparent)',
         'v2-surface': 'color-mix(in srgb, var(--v2-surface) calc(100% * <alpha-value>), transparent)',
         'v2-text-primary': 'color-mix(in srgb, var(--v2-text-primary) calc(100% * <alpha-value>), transparent)',
         'v2-text-secondary': 'color-mix(in srgb, var(--v2-text-secondary) calc(100% * <alpha-value>), transparent)',
+        'v2-text-muted': alpha('--v2-text-muted'),
         'v2-border': 'var(--v2-border)',
+        'v2-border-strong': 'var(--v2-border-strong)',
         'v2-focus': 'var(--v2-focus)',
         'v2-accent': 'color-mix(in srgb, var(--v2-accent) calc(100% * <alpha-value>), transparent)',
         'v2-accent-hover': 'color-mix(in srgb, var(--v2-accent-hover) calc(100% * <alpha-value>), transparent)',
         'v2-accent-muted': 'var(--v2-accent-muted)',
+        'v2-on-accent': alpha('--v2-on-accent'),
+        'v2-info': alpha('--v2-info'),
+        'v2-purple': alpha('--v2-purple'),
+        /* Subjects (biology / chemistry / physics / mathematics) */
+        'v2-bio': alpha('--v2-bio'),
+        'v2-chem': alpha('--v2-chem'),
+        'v2-phys': alpha('--v2-phys'),
+        'v2-math': alpha('--v2-math'),
         'v2-success': 'color-mix(in srgb, var(--v2-success) calc(100% * <alpha-value>), transparent)',
         'v2-warning': 'color-mix(in srgb, var(--v2-warning) calc(100% * <alpha-value>), transparent)',
         'v2-error': 'color-mix(in srgb, var(--v2-error) calc(100% * <alpha-value>), transparent)',
         'v2-purple-rule': 'color-mix(in srgb, var(--v2-purple-rule) calc(100% * <alpha-value>), transparent)',
         'v2-link-hover': 'color-mix(in srgb, var(--v2-link-hover) calc(100% * <alpha-value>), transparent)',
-        'v2-inverted': 'color-mix(in srgb, var(--v2-inverted) calc(100% * <alpha-value>), transparent)',
         /* Marketing surface (design-system.ts → `marketing`) */
         ink: marketing.ink,
         slate: marketing.slate,
@@ -87,11 +92,19 @@ const config: Config = {
           'Noto Sans Ethiopic',
           'sans-serif',
         ],
+        /* Reading + display serif (Source Serif 4) with the Ethiopic serif for fidel. */
         display: [
-          'var(--font-spectral)',
+          'var(--font-serif)',
           'Georgia',
-          'var(--font-ethiopic)',
-          'Noto Sans Ethiopic',
+          'var(--font-ethiopic-serif)',
+          'Noto Serif Ethiopic',
+          'serif',
+        ],
+        serif: [
+          'var(--font-serif)',
+          'Georgia',
+          'var(--font-ethiopic-serif)',
+          'Noto Serif Ethiopic',
           'serif',
         ],
         mono: [

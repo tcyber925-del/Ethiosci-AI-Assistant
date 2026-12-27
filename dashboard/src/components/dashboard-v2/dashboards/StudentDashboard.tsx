@@ -100,14 +100,14 @@ function RecentQuizAttempts({ t }: { t: TFn }) {
       <div className="space-y-2">
         {attempts.map(a => (
           <Link key={a.id} href={`/quiz/history/${a.id}`} className="flex items-center gap-3 p-3 rounded-xl bg-v2-bg hover:bg-v2-bg/80 transition-colors">
-            <div className={`p-2 rounded-lg ${a.score >= 80 ? 'bg-green-500/10 text-green-400' : a.score >= 50 ? 'bg-yellow-500/10 text-yellow-400' : 'bg-red-500/10 text-red-400'}`}>
+            <div className={`p-2 rounded-lg ${a.score >= 80 ? 'bg-v2-success/10 text-v2-success' : a.score >= 50 ? 'bg-v2-warning/10 text-v2-warning' : 'bg-v2-error/10 text-v2-error'}`}>
               <ClipboardCheck className="w-4 h-4" />
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-v2-text-primary truncate">{a.title}</p>
               <p className="text-xs text-v2-text-secondary">{a.correct}/{a.total} correct</p>
             </div>
-            <span className={`text-sm font-bold ${a.score >= 80 ? 'text-green-400' : a.score >= 50 ? 'text-yellow-400' : 'text-red-400'}`}>
+            <span className={`text-sm font-bold ${a.score >= 80 ? 'text-v2-success' : a.score >= 50 ? 'text-v2-warning' : 'text-v2-error'}`}>
               {Math.round(a.score)}%
             </span>
           </Link>

@@ -37,42 +37,42 @@ interface ExamReadinessProfile {
 
 function readinessColor(band: string): string {
   switch (band) {
-    case 'Strong': return 'text-green-400'
-    case 'Ready': return 'text-emerald-400'
-    case 'Developing': return 'text-yellow-400'
-    default: return 'text-red-400'
+    case 'Strong': return 'text-v2-success'
+    case 'Ready': return 'text-v2-success'
+    case 'Developing': return 'text-v2-warning'
+    default: return 'text-v2-error'
   }
 }
 
 function readinessBg(band: string): string {
   switch (band) {
-    case 'Strong': return 'bg-green-500/10 border-green-500/20'
-    case 'Ready': return 'bg-emerald-500/10 border-emerald-500/20'
-    case 'Developing': return 'bg-yellow-500/10 border-yellow-500/20'
-    default: return 'bg-red-500/10 border-red-500/20'
+    case 'Strong': return 'bg-v2-success/10 border-v2-success/20'
+    case 'Ready': return 'bg-v2-success/10 border-v2-success/20'
+    case 'Developing': return 'bg-v2-warning/10 border-v2-warning/20'
+    default: return 'bg-v2-error/10 border-v2-error/20'
   }
 }
 
 function riskBadgeColor(level: string): string {
   switch (level) {
-    case 'CRITICAL': return 'bg-red-500/20 text-red-400'
-    case 'HIGH': return 'bg-orange-500/20 text-orange-400'
-    case 'MODERATE': return 'bg-yellow-500/20 text-yellow-400'
-    default: return 'bg-green-500/20 text-green-400'
+    case 'CRITICAL': return 'bg-v2-error/20 text-v2-error'
+    case 'HIGH': return 'bg-v2-warning/20 text-v2-warning'
+    case 'MODERATE': return 'bg-v2-warning/20 text-v2-warning'
+    default: return 'bg-v2-success/20 text-v2-success'
   }
 }
 
 function forgettingBarColor(risk: number): string {
-  if (risk > 0.6) return 'bg-red-500'
-  if (risk > 0.3) return 'bg-yellow-500'
-  return 'bg-green-500'
+  if (risk > 0.6) return 'bg-v2-error'
+  if (risk > 0.3) return 'bg-v2-warning'
+  return 'bg-v2-success'
 }
 
 function actionBadgeStyle(actionType: string): string {
   switch (actionType) {
-    case 'REVISE_MISCONCEPTION': return 'bg-purple-500/20 text-purple-400'
-    case 'REVIEW_TOPIC': return 'bg-blue-500/20 text-blue-400'
-    default: return 'bg-gray-500/20 text-gray-400'
+    case 'REVISE_MISCONCEPTION': return 'bg-v2-purple/20 text-v2-purple'
+    case 'REVIEW_TOPIC': return 'bg-v2-info/20 text-v2-info'
+    default: return 'bg-v2-text-secondary/20 text-v2-text-secondary'
   }
 }
 

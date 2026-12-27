@@ -30,14 +30,14 @@ function TopicNode({ topic, defaultOpen }: { topic: WeakTopic; defaultOpen: bool
   const [open, setOpen] = useState(defaultOpen)
 
   const masteryColor =
-    topic.average_score < 40 ? 'text-red-400' :
-    topic.average_score < 60 ? 'text-yellow-400' :
-    'text-green-400'
+    topic.average_score < 40 ? 'text-v2-error' :
+    topic.average_score < 60 ? 'text-v2-warning' :
+    'text-v2-success'
 
   const dotColor =
-    topic.average_score < 40 ? 'bg-red-400' :
-    topic.average_score < 60 ? 'bg-yellow-400' :
-    'bg-green-400'
+    topic.average_score < 40 ? 'bg-v2-error' :
+    topic.average_score < 60 ? 'bg-v2-warning' :
+    'bg-v2-success'
 
   return (
     <div className="border border-border rounded-lg">
@@ -78,7 +78,7 @@ function TopicNode({ topic, defaultOpen }: { topic: WeakTopic; defaultOpen: bool
               <p className="text-xs font-medium text-foreground-muted mb-2">{t('misconceptions_label')}</p>
               {topic.misconceptions.map((mc, j) => (
                 <div key={j} className="flex items-center gap-2 text-xs text-foreground-muted mb-1">
-                  <AlertTriangle className="w-3 h-3 text-yellow-400 flex-shrink-0" />
+                  <AlertTriangle className="w-3 h-3 text-v2-warning flex-shrink-0" />
                   <span>{mc.pattern_type}: {mc.description}</span>
                   <span className="text-foreground-muted/60">{t('frequency', { count: mc.frequency })}</span>
                 </div>

@@ -1678,5 +1678,10 @@
     "thinking": "Thinking…",
     "open_lessons": "Open Lessons",
     "open_assessment": "Assessment Studio"
+  },
+  "citation": {
+    "grade": "Grade",
+    "unit": "Unit",
+    "page": "p."
   }
 }

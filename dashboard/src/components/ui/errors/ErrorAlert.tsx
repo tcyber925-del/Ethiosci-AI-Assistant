@@ -21,11 +21,11 @@ export function ErrorAlert({ error, title, onRetry, retrying, className = "" }: 
   return (
     <div
       role="alert"
-      className={`flex items-start gap-2 text-sm text-red-400 bg-red-500/10 rounded-lg px-3 py-2 ${className}`}
+      className={`flex items-start gap-2 text-sm text-v2-error bg-v2-error/10 rounded-lg px-3 py-2 ${className}`}
     >
       <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
       <div className="min-w-0 flex-1">
-        {title && <p className="font-medium text-red-400">{title}</p>}
+        {title && <p className="font-medium text-v2-error">{title}</p>}
         <p>{message}</p>
       </div>
       {onRetry && (

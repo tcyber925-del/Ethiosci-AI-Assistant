@@ -89,9 +89,9 @@ export default function StudentsPage() {
                     <td className="px-5 py-3 text-sm text-foreground font-mono text-xs">{s.telegram_id || '—'}</td>
                     <td className="px-5 py-3">
                       <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                        s.role === 'teacher' ? 'bg-blue-500/10 text-blue-400' :
-                        s.role === 'admin' ? 'bg-purple-500/10 text-purple-400' :
-                        'bg-green-500/10 text-green-400'
+                        s.role === 'teacher' ? 'bg-v2-info/10 text-v2-info' :
+                        s.role === 'admin' ? 'bg-v2-purple/10 text-v2-purple' :
+                        'bg-v2-success/10 text-v2-success'
                       }`}>
                         {s.role}
                       </span>

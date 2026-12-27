@@ -131,7 +131,7 @@ export default function SvgEditor({ svg, labels, viewBox, onLabelsChange }: SvgE
     const svgH = vbMatch ? parseFloat(vbMatch[4]) : 600
 
     labels.forEach((label) => {
-      const textEl = `<text x="${label.x}" y="${label.y}" text-anchor="middle" dominant-baseline="middle" font-family="Arial, sans-serif" font-size="14" fill="#22c55e" font-weight="bold">${label.text}</text>`
+      const textEl = `<text x="${label.x}" y="${label.y}" text-anchor="middle" dominant-baseline="middle" font-family="Arial, sans-serif" font-size="14" fill="#2F6B34" font-weight="bold">${label.text}</text>`
       const insertBefore = '</svg>'
       modified = modified.replace(insertBefore, `${textEl}\n${insertBefore}`)
     })

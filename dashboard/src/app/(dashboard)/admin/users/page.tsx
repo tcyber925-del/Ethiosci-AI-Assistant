@@ -175,10 +175,10 @@ export default function AdminUsersPage() {
                         onChange={e => changeRole(u.id, e.target.value)}
                         disabled={updatingId === u.id}
                         className={`px-2 py-1 rounded text-xs font-medium border transition-colors ${
-                          u.role === 'admin' ? 'bg-purple-500/10 text-purple-400 border-purple-500/20' :
-                          u.role === 'teacher' ? 'bg-blue-500/10 text-blue-400 border-blue-500/20' :
-                          u.role === 'student' ? 'bg-green-500/10 text-green-400 border-green-500/20' :
-                          'bg-yellow-500/10 text-yellow-400 border-yellow-500/20'
+                          u.role === 'admin' ? 'bg-v2-purple/10 text-v2-purple border-v2-purple/20' :
+                          u.role === 'teacher' ? 'bg-v2-info/10 text-v2-info border-v2-info/20' :
+                          u.role === 'student' ? 'bg-v2-success/10 text-v2-success border-v2-success/20' :
+                          'bg-v2-warning/10 text-v2-warning border-v2-warning/20'
                         }`}
                       >
                         <option value="student">student</option>
@@ -206,7 +206,7 @@ export default function AdminUsersPage() {
                     </td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
-                        u.is_active ? 'bg-green-500/10 text-green-400' : 'bg-red-500/10 text-red-400'
+                        u.is_active ? 'bg-v2-success/10 text-v2-success' : 'bg-v2-error/10 text-v2-error'
                       }`}>
                         {u.is_active ? tu('status_active') : tu('status_inactive')}
                       </span>
@@ -219,7 +219,7 @@ export default function AdminUsersPage() {
                         onClick={() => toggleStatus(u.id, u.is_active)}
                         disabled={updatingId === u.id}
                         className={`text-xs font-medium hover:underline disabled:opacity-50 ${
-                          u.is_active ? 'text-red-400 hover:text-red-300' : 'text-green-400 hover:text-green-300'
+                          u.is_active ? 'text-v2-error hover:text-v2-error' : 'text-v2-success hover:text-v2-success'
                         }`}
                       >
                         {updatingId === u.id ? '...' : u.is_active ? tu('deactivate') : tu('activate')}

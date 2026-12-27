@@ -38,15 +38,15 @@ interface ContinueLearningFeedData {
 }
 
 const ACTION_ICONS: Record<string, { icon: typeof Target; color: string }> = {
-  complete_recovery_task: { icon: ClipboardList, color: 'text-orange-400 bg-orange-500/10' },
-  take_quiz: { icon: FileCheck, color: 'text-green-400 bg-green-500/10' },
-  exam_practice: { icon: FileCheck, color: 'text-green-400 bg-green-500/10' },
-  review_topic: { icon: BookOpen, color: 'text-blue-400 bg-blue-500/10' },
-  read_content: { icon: BookOpen, color: 'text-blue-400 bg-blue-500/10' },
-  study_diagram: { icon: BarChart3, color: 'text-purple-400 bg-purple-500/10' },
-  ask_tutor: { icon: MessageSquare, color: 'text-cyan-400 bg-cyan-500/10' },
-  revise_misconception: { icon: MessageSquare, color: 'text-cyan-400 bg-cyan-500/10' },
-  maintain_streak: { icon: Flame, color: 'text-yellow-400 bg-yellow-500/10' },
+  complete_recovery_task: { icon: ClipboardList, color: 'text-v2-warning bg-v2-warning/10' },
+  take_quiz: { icon: FileCheck, color: 'text-v2-success bg-v2-success/10' },
+  exam_practice: { icon: FileCheck, color: 'text-v2-success bg-v2-success/10' },
+  review_topic: { icon: BookOpen, color: 'text-v2-info bg-v2-info/10' },
+  read_content: { icon: BookOpen, color: 'text-v2-info bg-v2-info/10' },
+  study_diagram: { icon: BarChart3, color: 'text-v2-purple bg-v2-purple/10' },
+  ask_tutor: { icon: MessageSquare, color: 'text-v2-info bg-v2-info/10' },
+  revise_misconception: { icon: MessageSquare, color: 'text-v2-info bg-v2-info/10' },
+  maintain_streak: { icon: Flame, color: 'text-v2-warning bg-v2-warning/10' },
 }
 
 const DEFAULT_ICON = { icon: Target, color: 'text-foreground-muted bg-border/50' }
@@ -158,7 +158,7 @@ export default function ContinueLearningFeed({ userId }: { userId: string }) {
           <Clock className="w-3 h-3" /> {feed!.summary.estimated_minutes} {t('minutes')}
         </span>
         <span className="flex items-center gap-1">
-          <Zap className="w-3 h-3 text-yellow-400" /> {feed!.summary.xp_available} {t('xp')}
+          <Zap className="w-3 h-3 text-v2-warning" /> {feed!.summary.xp_available} {t('xp')}
         </span>
       </div>
     </div>

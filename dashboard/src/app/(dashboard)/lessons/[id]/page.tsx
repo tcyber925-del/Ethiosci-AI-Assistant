@@ -121,7 +121,7 @@ export default function LessonDetailPage() {
             </>
           )}
           {lesson.status === 'published' && (
-            <span className="px-4 py-2 text-sm bg-green-500/10 text-green-400 rounded-lg font-medium">{t('published')}</span>
+            <span className="px-4 py-2 text-sm bg-v2-success/10 text-v2-success rounded-lg font-medium">{t('published')}</span>
           )}
         </div>
       </div>
@@ -217,7 +217,7 @@ export default function LessonDetailPage() {
                       {q.options.map((o, j) => <li key={j} className="text-foreground-muted text-xs">{o}</li>)}
                     </ul>
                   )}
-                  <p className="mt-1 text-xs text-green-400">✓ {q.correct_answer}</p>
+                  <p className="mt-1 text-xs text-v2-success">✓ {q.correct_answer}</p>
                   {q.explanation && <p className="text-xs text-foreground-muted mt-0.5">{q.explanation}</p>}
                 </div>
               ))}
@@ -231,14 +231,14 @@ export default function LessonDetailPage() {
             <div className="grid grid-cols-3 gap-3">
               {lesson.differentiation.map((d, i) => (
                 <div key={i} className={`p-3 rounded-lg text-sm ${
-                  d.group === 'support' ? 'bg-blue-500/10 border border-blue-500/20' :
-                  d.group === 'advanced' ? 'bg-purple-500/10 border border-purple-500/20' :
-                  'bg-green-500/10 border border-green-500/20'
+                  d.group === 'support' ? 'bg-v2-info/10 border border-v2-info/20' :
+                  d.group === 'advanced' ? 'bg-v2-purple/10 border border-v2-purple/20' :
+                  'bg-v2-success/10 border border-v2-success/20'
                 }`}>
                   <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium mb-1 ${
-                    d.group === 'support' ? 'bg-blue-500/20 text-blue-400' :
-                    d.group === 'advanced' ? 'bg-purple-500/20 text-purple-400' :
-                    'bg-green-500/20 text-green-400'
+                    d.group === 'support' ? 'bg-v2-info/20 text-v2-info' :
+                    d.group === 'advanced' ? 'bg-v2-purple/20 text-v2-purple' :
+                    'bg-v2-success/20 text-v2-success'
                   }`}>{d.group}</span>
                   <p className="text-foreground text-xs">{d.description}</p>
                   <p className="text-foreground-muted text-xs mt-1">{d.duration_minutes}min</p>
@@ -270,8 +270,8 @@ export default function LessonDetailPage() {
             <h3 className="text-sm font-medium text-foreground mb-2">Misconception Activities</h3>
             <div className="space-y-2">
               {lesson.misconception_activities.map((a, i) => (
-                <div key={i} className="p-3 bg-red-500/5 border border-red-500/10 rounded-lg text-sm">
-                  <p className="text-xs text-red-400 mb-1">Addressing: {a.misconception}</p>
+                <div key={i} className="p-3 bg-v2-error/5 border border-v2-error/10 rounded-lg text-sm">
+                  <p className="text-xs text-v2-error mb-1">Addressing: {a.misconception}</p>
                   <p className="font-medium text-foreground">{a.activity_name} <span className="text-foreground-muted text-xs font-normal">({a.activity_type} · {a.duration_minutes}min)</span></p>
                   <p className="text-foreground-muted text-xs mt-1">{a.description}</p>
                 </div>

@@ -110,7 +110,7 @@ export function QuizVoiceButton({
       title="Voice input"
       className={`p-2 rounded-lg transition-colors shrink-0 ${
         state === 'recording'
-          ? 'bg-red-500 text-white animate-pulse'
+          ? 'bg-v2-error text-white animate-pulse'
           : state === 'processing'
             ? 'bg-v2-bg text-v2-text-muted cursor-not-allowed'
             : 'bg-v2-accent/10 text-v2-accent hover:bg-v2-accent/20'

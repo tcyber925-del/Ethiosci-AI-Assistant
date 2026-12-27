@@ -14,7 +14,7 @@ export default function StreakWidget({ currentStreak, longestStreak }: StreakWid
   return (
     <div className="bg-card rounded-xl border border-border p-5">
       <div className="flex items-center gap-3 mb-4">
-        <div className="p-2.5 rounded-lg bg-orange-500/10 text-orange-400">
+        <div className="p-2.5 rounded-lg bg-v2-warning/10 text-v2-warning">
           <Flame className="w-5 h-5" />
         </div>
         <div>

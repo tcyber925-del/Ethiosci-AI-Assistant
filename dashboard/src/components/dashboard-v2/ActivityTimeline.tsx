@@ -18,7 +18,7 @@ const TIMELINE_ICONS: Record<string, { icon: React.ElementType; accent: string; 
   xp: { icon: Zap, accent: 'text-v2-warning', tile: 'border-v2-warning/70 bg-v2-bg' },
   quiz: { icon: FileCheck, accent: 'text-v2-accent', tile: 'border-v2-accent/70 bg-v2-surface' },
   tutor: { icon: MessageSquare, accent: 'text-v2-purple', tile: 'border-v2-purple/70 bg-v2-surface' },
-  achievement: { icon: Medal, accent: 'text-v2-text-primary', tile: 'border-v2-accent bg-v2-accent text-v2-text-primary' },
+  achievement: { icon: Medal, accent: 'text-v2-on-accent', tile: 'border-v2-accent bg-v2-accent text-v2-on-accent' },
 }
 
 const DEFAULT_ICON = { icon: AlertTriangle, accent: 'text-v2-text-secondary', tile: 'border-v2-border bg-v2-surface' }

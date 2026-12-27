@@ -40,33 +40,33 @@ interface ClassroomProfile {
 }
 
 function healthColor(score: number): string {
-  if (score >= 80) return 'text-green-400'
-  if (score >= 60) return 'text-emerald-400'
-  if (score >= 40) return 'text-yellow-400'
-  return 'text-red-400'
+  if (score >= 80) return 'text-v2-success'
+  if (score >= 60) return 'text-v2-success'
+  if (score >= 40) return 'text-v2-warning'
+  return 'text-v2-error'
 }
 
 function healthBg(score: number): string {
-  if (score >= 80) return 'bg-green-500/10 border-green-500/20'
-  if (score >= 60) return 'bg-emerald-500/10 border-emerald-500/20'
-  if (score >= 40) return 'bg-yellow-500/10 border-yellow-500/20'
-  return 'bg-red-500/10 border-red-500/20'
+  if (score >= 80) return 'bg-v2-success/10 border-v2-success/20'
+  if (score >= 60) return 'bg-v2-success/10 border-v2-success/20'
+  if (score >= 40) return 'bg-v2-warning/10 border-v2-warning/20'
+  return 'bg-v2-error/10 border-v2-error/20'
 }
 
 function riskBadgeColor(level: string): string {
   switch (level) {
-    case 'CRITICAL': return 'bg-red-500/20 text-red-400'
-    case 'HIGH': return 'bg-orange-500/20 text-orange-400'
-    case 'MODERATE': return 'bg-yellow-500/20 text-yellow-400'
-    default: return 'bg-green-500/20 text-green-400'
+    case 'CRITICAL': return 'bg-v2-error/20 text-v2-error'
+    case 'HIGH': return 'bg-v2-warning/20 text-v2-warning'
+    case 'MODERATE': return 'bg-v2-warning/20 text-v2-warning'
+    default: return 'bg-v2-success/20 text-v2-success'
   }
 }
 
 function heatmapColor(score: number): string {
-  if (score >= 80) return 'bg-green-500/20 text-green-400'
-  if (score >= 60) return 'bg-emerald-500/20 text-emerald-400'
-  if (score >= 40) return 'bg-yellow-500/20 text-yellow-400'
-  return 'bg-red-500/20 text-red-400'
+  if (score >= 80) return 'bg-v2-success/20 text-v2-success'
+  if (score >= 60) return 'bg-v2-success/20 text-v2-success'
+  if (score >= 40) return 'bg-v2-warning/20 text-v2-warning'
+  return 'bg-v2-error/20 text-v2-error'
 }
 
 export default function ClassroomOverviewPage() {
@@ -147,10 +147,10 @@ export default function ClassroomOverviewPage() {
             ) : (
               <div className="space-y-2">
                 {[
-                  { band: t('band_strong'), color: 'bg-green-500', text: 'text-green-400' },
-                  { band: t('band_ready'), color: 'bg-emerald-500', text: 'text-emerald-400' },
-                  { band: t('band_developing'), color: 'bg-yellow-500', text: 'text-yellow-400' },
-                  { band: t('band_critical'), color: 'bg-red-500', text: 'text-red-400' },
+                  { band: t('band_strong'), color: 'bg-v2-success', text: 'text-v2-success' },
+                  { band: t('band_ready'), color: 'bg-v2-success', text: 'text-v2-success' },
+                  { band: t('band_developing'), color: 'bg-v2-warning', text: 'text-v2-warning' },
+                  { band: t('band_critical'), color: 'bg-v2-error', text: 'text-v2-error' },
                 ].map(({ band, color, text }) => {
                   const count = dist[band] || 0
                   const pct = totalDist > 0 ? (count / totalDist) * 100 : 0

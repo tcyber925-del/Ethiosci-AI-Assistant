@@ -92,7 +92,7 @@ export default function ExecutionPanel({ agents, onExecute }: ExecutionPanelProp
         {error && <ErrorBanner error={error} />}
 
         {result && (
-          <div className="bg-green-500/10 border border-green-500/20 rounded-lg p-4 space-y-2">
+          <div className="bg-v2-success/10 border border-v2-success/20 rounded-lg p-4 space-y-2">
             <div className="flex items-center gap-2 mb-2">
               <Badge variant={result.error ? 'red' : 'green'}>
                 {result.error ? t('result_failed') : t('result_success')}

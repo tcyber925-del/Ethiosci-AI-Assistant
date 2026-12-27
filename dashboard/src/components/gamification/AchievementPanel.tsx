@@ -35,7 +35,7 @@ export default function AchievementPanel({ achievements }: AchievementPanelProps
   return (
     <div className="bg-card rounded-xl border border-border p-5">
       <div className="flex items-center gap-3 mb-4">
-        <div className="p-2.5 rounded-lg bg-purple-500/10 text-purple-400">
+        <div className="p-2.5 rounded-lg bg-v2-purple/10 text-v2-purple">
           <Medal className="w-5 h-5" />
         </div>
         <div>
@@ -55,12 +55,12 @@ export default function AchievementPanel({ achievements }: AchievementPanelProps
               key={a.id}
               className={`relative flex flex-col items-center p-3 rounded-lg text-center transition-all duration-200 ${
                 isUnlocked
-                  ? 'bg-purple-500/10 border border-purple-500/20 shadow-sm shadow-purple-500/5'
+                  ? 'bg-v2-purple/10 border border-v2-purple/20 shadow-sm shadow-purple-500/5'
                   : 'bg-background-secondary/50 border border-border/50 opacity-50'
               }`}
             >
               {isUnlocked ? (
-                <Medal className="w-6 h-6 text-purple-400 mb-1.5" />
+                <Medal className="w-6 h-6 text-v2-purple mb-1.5" />
               ) : (
                 <Lock className="w-6 h-6 text-foreground-muted mb-1.5" />
               )}

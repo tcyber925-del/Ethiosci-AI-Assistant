@@ -84,11 +84,11 @@ export default function AdminLessonDetailPage() {
   }
 
   if (error) return <ErrorState error={error} onRetry={() => void load()} />
-  if (!lesson) return <p className="text-gray-500">{tcommon('loading')}</p>
+  if (!lesson) return <p className="text-v2-text-secondary">{tcommon('loading')}</p>
 
   return (
     <div>
-      <button onClick={() => router.push('/admin/content')} className="text-blue-600 hover:underline mb-4 inline-block">&larr; {tc('back_to_content')}</button>
+      <button onClick={() => router.push('/admin/content')} className="text-v2-info hover:underline mb-4 inline-block">&larr; {tc('back_to_content')}</button>
       <h1 className="text-2xl font-bold mb-4">{lesson.topic}</h1>
       {actionError && (
         <div className="mb-4">
@@ -97,11 +97,11 @@ export default function AdminLessonDetailPage() {
       )}
       <div className="grid grid-cols-2 gap-4 mb-6">
         <div><strong>{tc('grade_label')}</strong> {lesson.grade_level}</div>
-        <div><strong>{tc('status_label')}</strong> <span className={`px-2 py-0.5 rounded text-xs ${lesson.status === 'published' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'}`}>{lesson.status}</span></div>
+        <div><strong>{tc('status_label')}</strong> <span className={`px-2 py-0.5 rounded text-xs ${lesson.status === 'published' ? 'bg-v2-success text-v2-success' : 'bg-v2-warning text-v2-warning'}`}>{lesson.status}</span></div>
         <div><strong>{tc('model')}</strong> {lesson.model_used}</div>
         <div><strong>{tc('created_label')}</strong> {lesson.created_at ? new Date(lesson.created_at).toLocaleDateString(locale) : '-'}</div>
       </div>
-      <button onClick={toggleStatus} className={`px-4 py-2 rounded text-white ${lesson.status === 'published' ? 'bg-red-600' : 'bg-green-600'}`}>
+      <button onClick={toggleStatus} className={`px-4 py-2 rounded text-white ${lesson.status === 'published' ? 'bg-v2-error' : 'bg-v2-success'}`}>
         {lesson.status === 'published' ? tc('archive_lesson') : tc('publish_lesson')}
       </button>
       <div className="mt-6 space-y-4">
@@ -112,13 +112,13 @@ export default function AdminLessonDetailPage() {
         {lesson.periods && lesson.periods.length > 0 && (
           <div><strong>{tc('periods')}:</strong>
             {lesson.periods.map((p, i) => (
-              <div key={i} className="mt-1 ml-2 p-2 bg-gray-50 rounded text-sm border-l-2 border-blue-400">
+              <div key={i} className="mt-1 ml-2 p-2 bg-v2-bg rounded text-sm border-l-2 border-v2-info">
                 <p className="font-medium">{p.name} ({p.duration_minutes}min)</p>
-                {p.objective && <p className="text-xs text-gray-500">Objective: {p.objective}</p>}
+                {p.objective && <p className="text-xs text-v2-text-secondary">Objective: {p.objective}</p>}
                 <p className="text-xs">{p.description}</p>
-                {p.teacher_activity && <p className="text-xs text-gray-500">Teacher: {p.teacher_activity}</p>}
-                {p.student_activity && <p className="text-xs text-gray-500">Students: {p.student_activity}</p>}
-                {p.materials_needed && <p className="text-xs text-gray-500">Materials: {p.materials_needed.join(', ')}</p>}
+                {p.teacher_activity && <p className="text-xs text-v2-text-secondary">Teacher: {p.teacher_activity}</p>}
+                {p.student_activity && <p className="text-xs text-v2-text-secondary">Students: {p.student_activity}</p>}
+                {p.materials_needed && <p className="text-xs text-v2-text-secondary">Materials: {p.materials_needed.join(', ')}</p>}
               </div>
             ))}
           </div>

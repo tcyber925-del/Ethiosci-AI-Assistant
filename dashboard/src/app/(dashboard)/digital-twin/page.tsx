@@ -79,14 +79,14 @@ const DIMENSION_ICONS: Record<string, typeof Activity> = {
 }
 
 const HEALTH_COLORS: Record<string, string> = {
-  healthy: 'bg-green-500/10 text-green-400 border-green-500/20',
-  needs_attention: 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20',
-  at_risk: 'bg-red-500/10 text-red-400 border-red-500/20',
+  healthy: 'bg-v2-success/10 text-v2-success border-v2-success/20',
+  needs_attention: 'bg-v2-warning/10 text-v2-warning border-v2-warning/20',
+  at_risk: 'bg-v2-error/10 text-v2-error border-v2-error/20',
 }
 
 function TrendIcon({ trend }: { trend: string }) {
-  if (trend === 'improving') return <TrendingUp className="w-3.5 h-3.5 text-green-400" />
-  if (trend === 'declining') return <TrendingDown className="w-3.5 h-3.5 text-red-400" />
+  if (trend === 'improving') return <TrendingUp className="w-3.5 h-3.5 text-v2-success" />
+  if (trend === 'declining') return <TrendingDown className="w-3.5 h-3.5 text-v2-error" />
   return <Minus className="w-3.5 h-3.5 text-foreground-muted" />
 }
 
@@ -257,14 +257,14 @@ export default function DigitalTwinPage() {
             {data.risk_indicators.length > 0 && (
               <div className="bg-card border border-border rounded-xl p-4">
                 <div className="flex items-center gap-2 mb-3">
-                  <AlertTriangle className="w-4 h-4 text-red-400" />
+                  <AlertTriangle className="w-4 h-4 text-v2-error" />
                   <h2 className="text-sm font-semibold text-foreground">{t('risk_title')}</h2>
                 </div>
                 <div className="space-y-2">
                   {data.risk_indicators.map((r, i) => (
                     <div key={i} className="flex items-start gap-3 p-3 bg-background-secondary rounded-lg">
                       <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
-                        r.severity === 'high' ? 'bg-red-400' : 'bg-yellow-400'
+                        r.severity === 'high' ? 'bg-v2-error' : 'bg-v2-warning'
                       }`} />
                       <div>
                         <p className="text-sm font-medium text-foreground capitalize">
@@ -306,8 +306,8 @@ export default function DigitalTwinPage() {
                                 {Math.round(m.current * 100)}% → {Math.round(m.projected * 100)}%
                               </span>
                               <span className={`text-xs px-1.5 py-0.5 rounded ${
-                                m.confidence === 'high' ? 'bg-green-500/10 text-green-400' :
-                                m.confidence === 'medium' ? 'bg-yellow-500/10 text-yellow-400' :
+                                m.confidence === 'high' ? 'bg-v2-success/10 text-v2-success' :
+                                m.confidence === 'medium' ? 'bg-v2-warning/10 text-v2-warning' :
                                 'bg-foreground-muted/10 text-foreground-muted'
                               }`}>{m.confidence}</span>
                             </div>
@@ -336,7 +336,7 @@ export default function DigitalTwinPage() {
                           {forecast.risk.map((r, i) => (
                             <div key={i} className="flex items-start gap-3 p-2 rounded-lg bg-background-secondary">
                               <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
-                                r.severity === 'high' ? 'bg-red-400' : 'bg-yellow-400'
+                                r.severity === 'high' ? 'bg-v2-error' : 'bg-v2-warning'
                               }`} />
                               <div>
                                 <p className="text-sm font-medium text-foreground capitalize">
@@ -475,13 +475,13 @@ export default function DigitalTwinPage() {
                             <div key={sm.topic} className="flex items-center gap-3 p-2 rounded-lg bg-background-secondary">
                               <span className="text-sm text-foreground flex-1">{sm.topic}</span>
                               <span className="text-xs text-foreground-muted">
-                                {Math.round(bm.projected * 100)}% → <span className="text-green-400 font-medium">{Math.round(sm.projected * 100)}%</span>
+                                {Math.round(bm.projected * 100)}% → <span className="text-v2-success font-medium">{Math.round(sm.projected * 100)}%</span>
                               </span>
                             </div>
                           )
                         })}
                         {simResult.simulated.risk.length === 0 && simResult.baseline.risk.length > 0 && (
-                          <div className="flex items-center gap-2 p-2 rounded-lg bg-green-500/10 text-green-400 text-xs">
+                          <div className="flex items-center gap-2 p-2 rounded-lg bg-v2-success/10 text-v2-success text-xs">
                             <TrendingUp className="w-3 h-3" />
                             {t('risks_resolved')}
                           </div>

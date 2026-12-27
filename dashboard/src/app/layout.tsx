@@ -1,22 +1,27 @@
 import { ClerkProvider } from '@clerk/nextjs';
 import type { Metadata } from 'next';
-import { Anton, Inter, JetBrains_Mono, Noto_Sans_Ethiopic, Space_Grotesk, Space_Mono, Spectral } from 'next/font/google';
+import { Inter, JetBrains_Mono, Noto_Sans_Ethiopic, Noto_Serif_Ethiopic, Source_Serif_4 } from 'next/font/google';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages } from 'next-intl/server';
 import './globals.css';
 
 export const dynamic = 'force-dynamic';
 
+/* App faces — "The Annotated Textbook":
+   UI sans (Inter), reading/display serif (Source Serif 4), and a mono used only
+   for formulas and data (JetBrains Mono). Each Latin face has an Ethiopic
+   counterpart (Noto Sans / Noto Serif Ethiopic) because none of the Latin faces
+   carries fidel. The marketing faces (Anton, Space Grotesk, Space Mono) are
+   loaded by (marketing)/fonts.ts and only on marketing routes. */
 const inter = Inter({
   subsets: ['latin'],
   variable: '--font-inter',
   display: 'swap',
 });
 
-const spectral = Spectral({
+const sourceSerif = Source_Serif_4({
   subsets: ['latin'],
-  weight: ['400', '600', '700'],
-  variable: '--font-spectral',
+  variable: '--font-serif',
   display: 'swap',
 });
 
@@ -32,26 +37,9 @@ const notoSansEthiopic = Noto_Sans_Ethiopic({
   display: 'swap',
 });
 
-/* Marketing surface faces (design-system.ts → `marketingTypography`).
-   Applied only by the `.display` / `.label-mono` utilities and the
-   `.mk-surface` body stack — the dashboard keeps Impact/Inter/JetBrains. */
-const anton = Anton({
-  subsets: ['latin'],
-  weight: '400',
-  variable: '--font-anton',
-  display: 'swap',
-});
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ['latin'],
-  variable: '--font-grotesk',
-  display: 'swap',
-});
-
-const spaceMono = Space_Mono({
-  subsets: ['latin'],
-  weight: ['400', '700'],
-  variable: '--font-spacemono',
+const notoSerifEthiopic = Noto_Serif_Ethiopic({
+  subsets: ['ethiopic'],
+  variable: '--font-ethiopic-serif',
   display: 'swap',
 });
 
@@ -71,7 +59,7 @@ export default async function RootLayout({
   return (
     <html
       lang={locale}
-      className={`${inter.variable} ${spectral.variable} ${jetbrainsMono.variable} ${notoSansEthiopic.variable} ${anton.variable} ${spaceGrotesk.variable} ${spaceMono.variable}`}
+      className={`${inter.variable} ${sourceSerif.variable} ${jetbrainsMono.variable} ${notoSansEthiopic.variable} ${notoSerifEthiopic.variable}`}
     >
       <body className="bg-v2-bg text-v2-text-primary font-sans">
         <ClerkProvider>

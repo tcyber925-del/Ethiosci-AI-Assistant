@@ -46,11 +46,11 @@ export default function AdminDashboardPage() {
       <h1 className="text-heading text-foreground mb-6">{ta('overview')}</h1>
       <div className="grid grid-cols-5 gap-4 mb-8">
         {[
-          { label: ta('users'), value: data.users, color: 'bg-blue-500/10 text-blue-400 border border-blue-500/20' },
-          { label: ta('total_teachers'), value: data.teachers, color: 'bg-green-500/10 text-green-400 border border-green-500/20' },
-          { label: ta('total_students'), value: data.students, color: 'bg-purple-500/10 text-purple-400 border border-purple-500/20' },
-          { label: ta('quizzes'), value: data.quizzes, color: 'bg-amber-500/10 text-amber-400 border border-amber-500/20' },
-          { label: ta('lessons'), value: data.lesson_plans, color: 'bg-rose-500/10 text-rose-400 border border-rose-500/20' },
+          { label: ta('users'), value: data.users, color: 'bg-v2-info/10 text-v2-info border border-v2-info/20' },
+          { label: ta('total_teachers'), value: data.teachers, color: 'bg-v2-success/10 text-v2-success border border-v2-success/20' },
+          { label: ta('total_students'), value: data.students, color: 'bg-v2-purple/10 text-v2-purple border border-v2-purple/20' },
+          { label: ta('quizzes'), value: data.quizzes, color: 'bg-v2-warning/10 text-v2-warning border border-v2-warning/20' },
+          { label: ta('lessons'), value: data.lesson_plans, color: 'bg-v2-error/10 text-v2-error border border-v2-error/20' },
         ].map(({ label, value, color }) => (
           <div key={label} className={`p-4 rounded-xl ${color}`}>
             <div className="text-display font-bold">{value}</div>
@@ -98,7 +98,7 @@ export default function AdminDashboardPage() {
                 <tr key={log.id} className="border-t border-border">
                   <td className="p-3 text-foreground">{log.request_type}</td>
                   <td className="p-3 text-mono text-foreground-muted">{log.model_used}</td>
-                  <td className="p-3">{log.success ? <span className="text-green-400">✓</span> : <span className="text-red-400">✗</span>}</td>
+                  <td className="p-3">{log.success ? <span className="text-v2-success">✓</span> : <span className="text-v2-error">✗</span>}</td>
                   <td className="p-3 text-foreground-muted">{log.latency_ms != null ? `${(log.latency_ms / 1000).toFixed(1)}s` : '-'}</td>
                 </tr>
               ))}

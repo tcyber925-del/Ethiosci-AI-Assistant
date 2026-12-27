@@ -221,7 +221,7 @@ export function VoiceRecorderButton({
       title={ta('voice_button')}
       className={`p-3 rounded-lg transition-colors shrink-0 relative ${
         isRecording
-          ? 'bg-red-500 text-white hover:bg-red-600'
+          ? 'bg-v2-error text-white hover:bg-v2-error/90'
           : isProcessing
             ? 'bg-v2-bg text-v2-text-muted cursor-not-allowed'
             : 'bg-v2-surface text-v2-text-muted hover:text-v2-text-primary hover:border-v2-border border border-transparent'

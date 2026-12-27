@@ -138,10 +138,10 @@ export default function AdminContentPage() {
                       className="text-primary hover:text-primary-hover text-small transition-colors"
                     >{tcommon('view')}</button>
                     {item.status !== 'published' && (
-                      <button onClick={() => updateStatus(item.question_count !== undefined ? 'quiz' : 'lesson', item.id, 'published')} className="text-green-400 hover:text-green-300 text-small transition-colors">{tc('publish')}</button>
+                      <button onClick={() => updateStatus(item.question_count !== undefined ? 'quiz' : 'lesson', item.id, 'published')} className="text-v2-success hover:text-v2-success text-small transition-colors">{tc('publish')}</button>
                     )}
                     {item.status === 'published' && (
-                      <button onClick={() => updateStatus(item.question_count !== undefined ? 'quiz' : 'lesson', item.id, 'archived')} className="text-red-400 hover:text-red-300 text-small transition-colors">{tc('archive')}</button>
+                      <button onClick={() => updateStatus(item.question_count !== undefined ? 'quiz' : 'lesson', item.id, 'archived')} className="text-v2-error hover:text-v2-error text-small transition-colors">{tc('archive')}</button>
                     )}
                   </div>
                 </td>

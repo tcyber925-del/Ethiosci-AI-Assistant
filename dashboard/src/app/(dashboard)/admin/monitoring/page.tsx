@@ -42,21 +42,21 @@ export default function AdminMonitoringPage() {
       <p className="text-small text-foreground-muted mb-6">{tm('monitoring_subtitle')}</p>
       <div className="grid grid-cols-3 gap-4">
         <Card>
-          <p className="text-display text-blue-400">{data.total_requests}</p>
+          <p className="text-display text-v2-info">{data.total_requests}</p>
           <p className="text-small text-foreground-muted">{tm('total_requests')}</p>
         </Card>
         <Card>
-          <p className="text-display text-red-400">{data.failed_requests}</p>
+          <p className="text-display text-v2-error">{data.failed_requests}</p>
           <p className="text-small text-foreground-muted">{tm('failed_label')}</p>
         </Card>
         <Card>
-          <p className="text-display text-yellow-400">{data.fallback_rate}%</p>
+          <p className="text-display text-v2-warning">{data.fallback_rate}%</p>
           <p className="text-small text-foreground-muted">{tm('fallback_rate')}</p>
         </Card>
       </div>
       {data.fallbacks > 0 && (
-        <Card className="mt-4 border-yellow-500/20 bg-yellow-500/5">
-          <p className="text-body text-yellow-400">
+        <Card className="mt-4 border-v2-warning/20 bg-v2-warning/5">
+          <p className="text-body text-v2-warning">
             <strong>{tm('fallbacks_triggered')}</strong> {tm('times', { count: data.fallbacks })}
           </p>
         </Card>

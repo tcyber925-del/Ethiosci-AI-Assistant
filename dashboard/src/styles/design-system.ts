@@ -69,9 +69,9 @@ export const marketing = {
 } as const;
 
 /**
- * Marketing type stacks. Loaded in `src/app/layout.tsx` via next/font; every
- * stack ends in the Ethiopic fallbacks because Anton/Space Grotesk/Space Mono
- * carry no Ethiopic glyphs.
+ * Marketing type stacks. Loaded in `src/app/(marketing)/fonts.ts` via next/font
+ * (marketing routes only); every stack ends in the Ethiopic fallbacks because
+ * Anton/Space Grotesk/Space Mono carry no Ethiopic glyphs.
  */
 export const marketingTypography = {
   /** Condensed uppercase display face (`.display`). */

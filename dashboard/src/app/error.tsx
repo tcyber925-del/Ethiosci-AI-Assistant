@@ -15,7 +15,7 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
 
   return (
     <div role="alert" className="min-h-[40vh] flex flex-col items-center justify-center text-center px-4">
-      <AlertTriangle className="w-10 h-10 text-red-400 mb-3" aria-hidden="true" />
+      <AlertTriangle className="w-10 h-10 text-v2-error mb-3" aria-hidden="true" />
       <h1 className="text-lg font-semibold text-foreground">{t("error_title")}</h1>
       <p className="text-sm text-foreground-muted mt-1">{t("boundary_message")}</p>
       <button

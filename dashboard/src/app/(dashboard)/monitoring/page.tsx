@@ -81,7 +81,7 @@ export default function MonitoringPage() {
     { name: tm('success'), value: logs.filter(l => l.success).length },
     { name: tm('failed'), value: logs.filter(l => !l.success).length },
   ]
-  const COLORS = ['#22c55e', '#ef4444']
+  const COLORS = ['var(--v2-success)', 'var(--v2-error)']
 
   return (
     <div>
@@ -99,10 +99,10 @@ export default function MonitoringPage() {
         <h2 className="text-lg font-semibold text-foreground mb-4">{tm('provider_status')}</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {providers.map(p => (
-            <div key={p.name} className={`p-4 rounded-lg border ${p.is_healthy ? 'border-green-500/30 bg-green-500/5' : 'border-red-500/30 bg-red-500/5'}`}>
+            <div key={p.name} className={`p-4 rounded-lg border ${p.is_healthy ? 'border-v2-success/30 bg-v2-success/5' : 'border-v2-error/30 bg-v2-error/5'}`}>
               <div className="flex items-center justify-between">
                 <span className="font-mono text-sm">{p.name}</span>
-                <span className={`px-2 py-0.5 rounded-full text-xs ${p.is_healthy ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                <span className={`px-2 py-0.5 rounded-full text-xs ${p.is_healthy ? 'bg-v2-success/20 text-v2-success' : 'bg-v2-error/20 text-v2-error'}`}>
                   {p.is_healthy ? tm('online') : tm('offline')}
                 </span>
               </div>
@@ -124,10 +124,10 @@ export default function MonitoringPage() {
               <h3 className="text-sm font-medium text-foreground-muted mb-3">STT ({voiceProviders.stt_fallback_chain?.join(' → ')})</h3>
               <div className="space-y-2">
                 {voiceProviders.stt?.map((p: any) => (
-                  <div key={p.name} className={`p-3 rounded-lg border ${p.configured ? (p.breaker?.is_available ? 'border-green-500/30 bg-green-500/5' : 'border-red-500/30 bg-red-500/5') : 'border-yellow-500/30 bg-yellow-500/5'}`}>
+                  <div key={p.name} className={`p-3 rounded-lg border ${p.configured ? (p.breaker?.is_available ? 'border-v2-success/30 bg-v2-success/5' : 'border-v2-error/30 bg-v2-error/5') : 'border-v2-warning/30 bg-v2-warning/5'}`}>
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-sm">{p.name}</span>
-                      <span className={`px-2 py-0.5 rounded-full text-xs ${p.breaker?.is_available ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                      <span className={`px-2 py-0.5 rounded-full text-xs ${p.breaker?.is_available ? 'bg-v2-success/20 text-v2-success' : 'bg-v2-error/20 text-v2-error'}`}>
                         {p.breaker?.state || (p.configured ? 'configured' : 'missing key')}
                       </span>
                     </div>
@@ -144,10 +144,10 @@ export default function MonitoringPage() {
               <h3 className="text-sm font-medium text-foreground-muted mb-3">TTS ({voiceProviders.tts_fallback_chain?.join(' → ')})</h3>
               <div className="space-y-2">
                 {voiceProviders.tts?.map((p: any) => (
-                  <div key={p.name} className={`p-3 rounded-lg border ${p.configured ? (p.breaker?.is_available ? 'border-green-500/30 bg-green-500/5' : 'border-red-500/30 bg-red-500/5') : 'border-yellow-500/30 bg-yellow-500/5'}`}>
+                  <div key={p.name} className={`p-3 rounded-lg border ${p.configured ? (p.breaker?.is_available ? 'border-v2-success/30 bg-v2-success/5' : 'border-v2-error/30 bg-v2-error/5') : 'border-v2-warning/30 bg-v2-warning/5'}`}>
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-sm">{p.name}</span>
-                      <span className={`px-2 py-0.5 rounded-full text-xs ${p.breaker?.is_available ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                      <span className={`px-2 py-0.5 rounded-full text-xs ${p.breaker?.is_available ? 'bg-v2-success/20 text-v2-success' : 'bg-v2-error/20 text-v2-error'}`}>
                         {p.breaker?.state || (p.configured ? 'configured' : 'missing key')}
                       </span>
                     </div>
@@ -171,11 +171,11 @@ export default function MonitoringPage() {
         </div>
         <div className="bg-card rounded-xl border border-border p-5">
           <p className="text-sm text-foreground-muted">{tm('failed')}</p>
-          <p className="text-2xl font-bold text-red-400">{data?.failed_requests ?? 0}</p>
+          <p className="text-2xl font-bold text-v2-error">{data?.failed_requests ?? 0}</p>
         </div>
         <div className="bg-card rounded-xl border border-border p-5">
           <p className="text-sm text-foreground-muted">{tm('fallback_rate')}</p>
-          <p className="text-2xl font-bold text-orange-400">{data?.fallback_rate ?? 0}%</p>
+          <p className="text-2xl font-bold text-v2-warning">{data?.fallback_rate ?? 0}%</p>
         </div>
         <div className="bg-card rounded-xl border border-border p-5">
           <p className="text-sm text-foreground-muted">{tm('fallbacks_used')}</p>
@@ -192,7 +192,7 @@ export default function MonitoringPage() {
                 <Pie data={pieData} cx="50%" cy="50%" innerRadius={60} outerRadius={100} dataKey="value" label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}>
                   {pieData.map((_, i) => <Cell key={i} fill={COLORS[i]} />)}
                 </Pie>
-                <Legend wrapperStyle={{ color: '#f1f5f9' }} />
+                <Legend wrapperStyle={{ color: 'var(--v2-text-primary)' }} />
               </PieChart>
             </ResponsiveContainer>
           ) : (
@@ -244,7 +244,7 @@ export default function MonitoringPage() {
                   <td className="px-5 py-3 text-sm text-foreground-muted font-mono text-xs">{log.model_used}</td>
                   <td className="px-5 py-3">
                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                      log.success ? 'bg-green-500/10 text-green-400' : 'bg-red-500/10 text-red-400'
+                      log.success ? 'bg-v2-success/10 text-v2-success' : 'bg-v2-error/10 text-v2-error'
                     }`}>{log.success ? tm('success') : tm('failed')}</span>
                   </td>
                   <td className="px-5 py-3 text-sm text-foreground-muted">{log.latency_ms}ms</td>

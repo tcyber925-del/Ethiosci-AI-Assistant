@@ -30,8 +30,8 @@ Tick `☑` when the row is approved. Leave it blank when it needs another pass.
 | Batch | Scope | Keys | Status |
 | --- | --- | --- | --- |
 | 1 | Marketing surface (public — review first) | 187 | ⬜ not started |
-| 2 | App shell, auth and core learner flows | 654 | ⬜ not started |
-| 3 | Remaining product areas | 717 | ⬜ not started |
+| 2 | App shell, auth and core learner flows | 656 | ⬜ not started |
+| 3 | Remaining product areas | 720 | ⬜ not started |
 
 ## Batch 1 — Marketing surface (public — review first)
 
@@ -107,8 +107,8 @@ Tick `☑` when the row is approved. Leave it blank when it needs another pass.
 | `landing.ask_cite_1` | Grade 10 · Biology · Unit 3 | 10ኛ ክፍል · ባዮሎጂ · ዩኒት 3 | ☐ | |
 | `landing.ask_cite_2` | [1] Grade 10 · Unit 3 · Biochemical Molecules · p. 72 | [1] 10ኛ ክፍል · ዩኒት 3 · የባዮካሚካል ንጥላዎች · ገ. 72 | ☐ | |
 | `landing.subj_kicker` | 02 / Subjects | 02 / የሳይንስ ዓይነቶች | ☐ | |
-| `landing.subj_title_1` | One assistant. | አንድ ዋና አስጠጋ። | ☐ | |
-| `landing.subj_title_2` | Four science worlds. | አራት የሳይንስ ዓለማት። | ☐ | |
+| `landing.subj_title_1` | One assistant | አንድ ዋና አስጠጋ | ☐ | |
+| `landing.subj_title_2` | Four science worlds | አራት የሳይንስ ዓለማት | ☐ | |
 | `landing.subj_tile_label` | Subject | ዓይነት | ☐ | |
 | `landing.subj_explore` | Explore | ይመልከቱ | ☐ | |
 | `landing.subj_note_biology` | Cells, genetics, DNA, ecology and the human body. | ሴሎች፣ ወለድ፣ DNA፣ ሥነ ምህዳርና የሰው ሰውነት። | ☐ | |
@@ -120,8 +120,8 @@ Tick `☑` when the row is approved. Leave it blank when it needs another pass.
 | `landing.subj_tile_physics_alt` | Light wave interference pattern | የብርሃን ሳምባዎች ቅርጽ | ☐ | |
 | `landing.subj_tile_mathematics_alt` | Chalk geometric construction with equations | በሳጥን የተሳሉ ጂኦሜትሪ ንድፍና ስሌቶች | ☐ | |
 | `landing.pipe_kicker` | 03 / How EthioSci thinks | 03 / EthioSci እንዴት እንደሚሰብ | ☐ | |
-| `landing.pipe_title_1` | Not just answers. | መልስ ብቻ አይደለም። | ☐ | |
-| `landing.pipe_title_2` | A learning pipeline. | የመማር ስርዓት። | ☐ | |
+| `landing.pipe_title_1` | Not just answers | መልስ ብቻ አይደለም | ☐ | |
+| `landing.pipe_title_2` | A learning pipeline | የመማር ስርዓት | ☐ | |
 | `landing.pipe_stage_1_name` | Ask | ጠይቅ | ☐ | |
 | `landing.pipe_stage_1_desc` | Type it or say it — English or Amharic | ጻፉ ወይም ይናገሩ — በእንግሊዝኛ ወይም በአማርኛ | ☐ | |
 | `landing.pipe_stage_2_name` | Understand | አስተውል | ☐ | |
@@ -686,7 +686,7 @@ Tick `☑` when the row is approved. Leave it blank when it needs another pass.
 | `quiz.take_another` | Take Another Quiz | ሌላ ፈተና ውሰድ | ☐ | |
 | `quiz.back_to_history` | Back to History | ወደ ታሪክ ተመለስ | ☐ | |
 
-### `ask.*` — 33 keys
+### `ask.*` — 35 keys
 
 | Key | English | Amharic | ✓ | Notes |
 | --- | --- | --- | :---: | --- |
@@ -701,6 +701,8 @@ Tick `☑` when the row is approved. Leave it blank when it needs another pass.
 | `ask.no_questions_subtitle` | Example: "What is protein synthesis?" or "Explain evolution" | ለምሳሌ፡ "ፕሮቲን ውህደት ምንድነው?" ወይም "ዝግመተ ለውጥን አስረዳ" | ☐ | |
 | `ask.graph_mode` | Graph | ግራፍ | ☐ | |
 | `ask.chat_mode` | Chat | ቻት | ☐ | |
+| `ask.socratic_on` | Guided (Socratic) | መመሪያ (ሶክራቲክ) | ☐ | |
+| `ask.socratic_off` | Direct answers | ቀጥታ መልሶች | ☐ | |
 | `ask.grade_label` | Grade | ክፍል | ☐ | |
 | `ask.recent_questions` | Recent Questions | የቅርብ ጥያቄዎች | ☐ | |
 | `ask.loading_history` | Loading history... | ታሪክ በመጫን ላይ... | ☐ | |
@@ -1770,6 +1772,14 @@ Tick `☑` when the row is approved. Leave it blank when it needs another pass.
 | `copilot.thinking` | Thinking… | በማሰብ ላይ… | ☐ | |
 | `copilot.open_lessons` | Open Lessons | ትምህርቶችን ክፈት | ☐ | |
 | `copilot.open_assessment` | Assessment Studio | የግምገማ ስቱዲዮ | ☐ | |
+
+### `citation.*` — 3 keys
+
+| Key | English | Amharic | ✓ | Notes |
+| --- | --- | --- | :---: | --- |
+| `citation.grade` | Grade | ክፍል | ☐ | |
+| `citation.unit` | Unit | ምዕራፍ | ☐ | |
+| `citation.page` | p. | ገጽ | ☐ | |
 
 ---
 

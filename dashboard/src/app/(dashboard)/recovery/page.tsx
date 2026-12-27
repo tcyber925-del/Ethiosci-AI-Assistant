@@ -136,10 +136,10 @@ const severityBadgeVariant = (severity: string) => {
 
 const notificationIconColor = (eventType: string) => {
   switch (eventType) {
-    case 'mastery_improvement': return 'text-green-400 bg-green-500/10'
-    case 'severity_upgrade': return 'text-purple-400 bg-purple-500/10'
-    case 'plan_completed': return 'text-blue-400 bg-blue-500/10'
-    default: return 'text-yellow-400 bg-yellow-500/10'
+    case 'mastery_improvement': return 'text-v2-success bg-v2-success/10'
+    case 'severity_upgrade': return 'text-v2-purple bg-v2-purple/10'
+    case 'plan_completed': return 'text-v2-info bg-v2-info/10'
+    default: return 'text-v2-warning bg-v2-warning/10'
   }
 }
 
@@ -154,9 +154,9 @@ const notificationIconName = (eventType: string) => {
 
 const priorityBorder = (priority: string) => {
   switch (priority) {
-    case 'high': return 'border-l-red-500 bg-red-500/5'
-    case 'medium': return 'border-l-yellow-500 bg-yellow-500/5'
-    default: return 'border-l-blue-500 bg-blue-500/5'
+    case 'high': return 'border-l-red-500 bg-v2-error/5'
+    case 'medium': return 'border-l-yellow-500 bg-v2-warning/5'
+    default: return 'border-l-blue-500 bg-v2-info/5'
   }
 }
 
@@ -178,7 +178,7 @@ const SimpleMiniChart = ({ points, topic }: { points: MasteryHistoryPoint[]; top
     <div className="mt-3">
       <div className="flex items-center justify-between text-small text-foreground-muted mb-1">
         <span>Progress over time</span>
-        <span className={lastVal > firstVal ? 'text-green-400' : lastVal < firstVal ? 'text-red-400' : ''}>
+        <span className={lastVal > firstVal ? 'text-v2-success' : lastVal < firstVal ? 'text-v2-error' : ''}>
           {firstVal.toFixed(0)}% → {lastVal.toFixed(0)}%
         </span>
       </div>
@@ -186,7 +186,7 @@ const SimpleMiniChart = ({ points, topic }: { points: MasteryHistoryPoint[]; top
         <polyline
           points={pts}
           fill="none"
-          stroke={lastVal > firstVal ? '#34d399' : lastVal < firstVal ? '#ef4444' : '#8896b8'}
+          stroke={lastVal > firstVal ? 'var(--v2-success)' : lastVal < firstVal ? 'var(--v2-error)' : 'var(--v2-text-secondary)'}
           strokeWidth="1.5"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -360,13 +360,13 @@ export default function RecoveryPage() {
             </Card>
             <Card>
               <p className="text-small text-foreground-muted">{t('critical_topics')}</p>
-              <p className="text-display text-red-400 mt-1">
+              <p className="text-display text-v2-error mt-1">
                 {data.weak_topics.filter(w => w.severity === 'critical').length}
               </p>
             </Card>
             <Card>
               <p className="text-small text-foreground-muted">{t('due_reviews')}</p>
-              <p className={`text-display mt-1 ${data.total_due_reviews > 0 ? 'text-orange-400' : 'text-foreground'}`}>
+              <p className={`text-display mt-1 ${data.total_due_reviews > 0 ? 'text-v2-warning' : 'text-foreground'}`}>
                 {data.total_due_reviews}
               </p>
             </Card>
@@ -377,10 +377,10 @@ export default function RecoveryPage() {
               <p className="text-small text-foreground-muted">{t('notifications')}</p>
               <div className="flex items-center gap-2 mt-1">
                 <p className="text-display text-foreground">{data.unread_notifications}</p>
-                <Bell className="w-4 h-4 text-yellow-400" />
+                <Bell className="w-4 h-4 text-v2-warning" />
               </div>
               {data.unread_notifications > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 rounded-full flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 w-4 h-4 bg-v2-error rounded-full flex items-center justify-center">
                   <span className="text-[10px] font-bold text-white">{data.unread_notifications}</span>
                 </span>
               )}
@@ -407,7 +407,7 @@ export default function RecoveryPage() {
             <Card>
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
-                  <Bell className={`w-5 h-5 ${data.unread_notifications > 0 ? 'text-yellow-400' : 'text-foreground-muted'}`} />
+                  <Bell className={`w-5 h-5 ${data.unread_notifications > 0 ? 'text-v2-warning' : 'text-foreground-muted'}`} />
                   <h2 className="text-heading text-foreground">{t('recent_notifications')}</h2>
                 </div>
                 {data.unread_notifications > 0 && (
@@ -441,15 +441,15 @@ export default function RecoveryPage() {
           {data.recommendations.length > 0 && (
             <Card>
               <div className="flex items-center gap-2 mb-4">
-                <Lightbulb className="w-5 h-5 text-yellow-400" />
+                <Lightbulb className="w-5 h-5 text-v2-warning" />
                 <h2 className="text-heading text-foreground">{t('recommendations')}</h2>
               </div>
               <div className="space-y-2">
                 {data.recommendations.map((rec, i) => (
                   <div key={i} className={`flex items-start gap-3 p-3 rounded-lg border-l-4 ${priorityBorder(rec.priority)}`}>
                     <ArrowRight className={`w-4 h-4 mt-0.5 ${
-                      rec.priority === 'high' ? 'text-red-400' :
-                      rec.priority === 'medium' ? 'text-yellow-400' : 'text-blue-400'
+                      rec.priority === 'high' ? 'text-v2-error' :
+                      rec.priority === 'medium' ? 'text-v2-warning' : 'text-v2-info'
                     }`} />
                     <div>
                       <p className="text-body text-foreground">{rec.message}</p>
@@ -464,15 +464,15 @@ export default function RecoveryPage() {
           {data.total_due_reviews > 0 && (
             <Card>
               <div className="flex items-center gap-2 mb-4">
-                <RotateCcw className="w-5 h-5 text-orange-400" />
+                <RotateCcw className="w-5 h-5 text-v2-warning" />
                 <h2 className="text-heading text-foreground">{t('due_reviews')}</h2>
                 <span className="ml-auto text-small text-foreground-muted">{data.total_due_reviews} {data.total_due_reviews !== 1 ? t('topics') : t('topic')} {t('due')}</span>
               </div>
               <div className="space-y-2">
                 {data.due_reviews.map((review, i) => (
-                  <div key={i} className="flex items-center justify-between p-3 rounded-lg bg-orange-500/5 border border-orange-500/20">
+                  <div key={i} className="flex items-center justify-between p-3 rounded-lg bg-v2-warning/5 border border-v2-warning/20">
                     <div className="flex items-center gap-3">
-                      <RotateCcw className="w-4 h-4 text-orange-400" />
+                      <RotateCcw className="w-4 h-4 text-v2-warning" />
                       <div>
                         <p className="text-body font-medium text-foreground">{review.topic}</p>
                         <p className="text-small text-foreground-muted">
@@ -529,7 +529,7 @@ export default function RecoveryPage() {
                         <p className="text-small font-medium text-foreground-muted mb-2">{t('misconceptions')}</p>
                         {wt.misconceptions.map((mc, j) => (
                           <div key={j} className="flex items-center gap-2 text-small text-foreground-muted mb-1">
-                            <AlertTriangle className="w-3 h-3 text-yellow-400" />
+                            <AlertTriangle className="w-3 h-3 text-v2-warning" />
                             <span>{mc.pattern_type}: {mc.description}</span>
                             <span className="text-foreground-muted/60">({mc.frequency}x)</span>
                           </div>
@@ -547,7 +547,7 @@ export default function RecoveryPage() {
             </Card>
           ) : (
             <Card className="text-center py-8">
-              <CheckCircle2 className="w-12 h-12 text-green-400 mx-auto mb-3" />
+              <CheckCircle2 className="w-12 h-12 text-v2-success mx-auto mb-3" />
               <p className="text-foreground-muted text-subhead font-medium">{t('no_weak_topics')}</p>
               <p className="text-small text-foreground-muted/60 mt-1">{t('no_weak_topics_subtitle')}</p>
             </Card>
@@ -579,21 +579,21 @@ export default function RecoveryPage() {
                         const TaskIcon = taskTypeIcon(task.task_type)
                         return (
                           <div key={task.id} className={`flex items-center gap-3 p-2 rounded-lg text-body ${
-                            task.is_completed ? 'bg-green-500/5' : 'bg-background-secondary/50'
+                            task.is_completed ? 'bg-v2-success/5' : 'bg-background-secondary/50'
                           }`}>
                             {task.is_completed ? (
-                              <CheckCircle2 className="w-4 h-4 text-green-400 shrink-0" />
+                              <CheckCircle2 className="w-4 h-4 text-v2-success shrink-0" />
                             ) : (
-                              <Clock className="w-4 h-4 text-yellow-400 shrink-0" />
+                              <Clock className="w-4 h-4 text-v2-warning shrink-0" />
                             )}
                             <div className="flex-1 min-w-0">
-                              <p className={`truncate ${task.is_completed ? 'text-green-400 line-through opacity-60' : 'text-foreground'}`}>
+                              <p className={`truncate ${task.is_completed ? 'text-v2-success line-through opacity-60' : 'text-foreground'}`}>
                                 {task.title}
                               </p>
                               <p className="text-small text-foreground-muted capitalize">{task.task_type.replace(/_/g, ' ')}</p>
                             </div>
                             {task.is_completed && (
-                              <span className="text-small text-green-400/60">+{task.xp_awarded} XP</span>
+                              <span className="text-small text-v2-success/60">+{task.xp_awarded} XP</span>
                             )}
                           </div>
                         )

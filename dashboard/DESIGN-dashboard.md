@@ -60,6 +60,35 @@ motion:
 
 # Design System: EthioSci Dashboard (App Shell)
 
+> **Update — "The Annotated Textbook" (branch `design/annotated-textbook`).**
+> The app shell moved from cool-gray + teal + Impact to warm **paper / ink / manuscript red**.
+> Where this notice conflicts with the sections below, **this notice wins**; the rest of the
+> file still describes structure, motion, density and the Known Drift ledger, but its hex
+> values, accent name and the Impact/Spectral/JetBrains faces are superseded.
+>
+> | Token | Was | Now | Contrast |
+> |---|---|---|---|
+> | `--v2-bg` / `--v2-surface` | `#FAFAFA` / `#FFFFFF` | `#FBF6EC` / `#FFFDF8` | paper |
+> | `--v2-text-primary` / `-secondary` | `#0F172A` / `#64748B` | `#16120E` / `#6B5F52` | 17.3 / 5.8 : 1 |
+> | `--v2-accent` / `-hover` | teal `#14B8A6` / `#0D9488` | red `#B3381F` / `#8F2C17` | 5.6 as text; **white on it 6.0 / 8.3** |
+> | `--v2-on-accent` (new) | ink on accent | `#FFFFFF` | ink on this red is only 3.1:1 |
+> | `--v2-focus` | sky `#0284C7` | ink `#16120E` | a blue ring is 1.14:1 on the red fill |
+> | success / warning / error / info | green / amber / red / — | `#2F6B34` / `#8A5A00` / `#B42318` / `#2F5F8A` | all >= 5.5 |
+> | subjects bio / chem / phys / math (new) | — | `#3F6B3A` / `#8A5A00` / `#2F5F8A` / `#9C5233` | all >= 5.3, and on their own /10 tint >= 4.9 |
+>
+> **Type:** page titles and wordmark (`.verge-display`) are now Source Serif 4 (+ Noto Serif
+> Ethiopic), sentence case, no Impact/uppercase. Labels (`.verge-label`) are Inter 12px
+> uppercase 0.08em (was JetBrains Mono 11px). `html[lang='am']` overrides now exist for both —
+> **Known Drift §11 is closed.** Mono is for formulas and data only. Anton / Space Grotesk /
+> Space Mono load only on marketing routes (`(marketing)/fonts.ts`).
+>
+> **Rules that changed:** text on an accent fill is **white** (`text-v2-on-accent`), never ink
+> (supersedes the Inverted-Pairing Rule); the legacy emerald `primary` is now an alias of the
+> accent (Two-Greens Warning resolved); `Card` has no shadow variants; `text-v2-text-muted`
+> is a real token (it was used 62x with none behind it).
+>
+> **Marketing (`DESIGN.md`) is unchanged** and still dark/mint/violet — unifying it is the next step.
+
 ## Overview
 
 **Creative North Star: "Calm Educational Intelligence."** (see `CONTEXT.md`)

@@ -2,38 +2,48 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ===========================================================================
+   Design tokens — "The Annotated Textbook"
+   Warm paper, ink, and manuscript-red (the vermilion of Ethiopian manuscripts).
+   Every text/background pairing below is checked against WCAG 2.1:
+     ink on paper 17.3:1 · secondary on paper 5.8:1 · accent text on paper 5.6:1
+     white on accent 6.0:1 · white on accent-hover 8.3:1 · border-strong 4.1:1
+     status + subject colors >= 5.0:1 as text on paper (and on their own /10 tint)
+   Focus is INK, not blue: ink clears 3:1 on paper (17.3), surface (18.3) and on
+   the accent fill (3.1) — a blue ring measured 1.14:1 against vermilion fills.
+   See DESIGN-dashboard.md. (Marketing keeps its own tokens; see DESIGN.md.)
+   =========================================================================== */
 :root {
-  --v2-bg: #FAFAFA;
-  --v2-surface: #FFFFFF;
-  --v2-text-primary: #0F172A;
-  --v2-text-secondary: #64748B;
-  --v2-border: #E5E7EB;
-  --v2-accent: #14B8A6;
-  --v2-accent-hover: #0D9488;
-  --v2-accent-muted: rgba(20, 184, 166, 0.1);
-  /* Status colors darkened for TEXT contrast (57 text-* uses: trend labels, chips,
-     inline status). The previous vivid shades failed 4.5:1 on --v2-bg as badly as
-     2.18 / 2.06 / 3.61:1. The new shades pass as text (4.81 / 4.81 / 4.63:1 on
-     #FAFAFA; 5.02 / 5.02 / 4.83:1 on surface) and remain well past the 3:1
-     non-text floor for the /10 tints, borders and icons. See DESIGN-dashboard.md
-     → Known Drift §9. */
-  --v2-success: #15803D; /* was #22C55E (green-700) */
-  --v2-warning: #B45309; /* was #F59E0B (amber-700) */
-  --v2-error: #DC2626;   /* was #EF4444 (red-600) */
-  --v2-purple: #7C3AED;
+  --v2-bg: #FBF6EC;              /* paper */
+  --v2-surface: #FFFDF8;         /* card / page-of-the-book */
+  --v2-text-primary: #16120E;    /* ink */
+  --v2-text-secondary: #6B5F52;
+  --v2-text-muted: #6B5F52;      /* alias of secondary: `text-v2-text-muted` was used 62x with no token behind it */
+  --v2-border: #E6DCC9;          /* structure only (1.26:1) — never an affordance */
+  --v2-border-strong: #857562;   /* interactive boundary (4.1:1) */
+  --v2-accent: #B3381F;          /* manuscript red: actions, citations, links */
+  --v2-accent-hover: #8F2C17;
+  --v2-accent-muted: rgba(179, 56, 31, 0.1);
+  --v2-on-accent: #FFFFFF;       /* text on accent fills (6.0:1). Ink on this red is only 3.1:1. */
+  --v2-link-hover: #8F2C17;
+
+  /* State colors — meaning only, never brand emphasis. */
+  --v2-success: #2F6B34;
+  --v2-warning: #8A5A00;
+  --v2-error: #B42318;
+  --v2-info: #2F5F8A;
+  --v2-purple: #6D28D9;          /* tutor events */
   --v2-purple-rule: #6D28D9;
-  /* DEPRECATED — accent fills now take ink (--v2-text-primary, 7.17:1) instead of
-     white (2.49:1); nothing references this token. Keep only until any dynamic
-     `text-v2-inverted` class appears; see DESIGN-dashboard.md → Known Drift §8. */
-  --v2-inverted: #FFFFFF;
-  --v2-link-hover: #0D9488;
-  /* Focus ring: sky-600 not sky-500 — #0EA5E9 measured 2.66:1 on --v2-bg,
-     below the WCAG 1.4.11 3:1 floor for focus indicators. #0284C7 = 3.92:1
-     on #FAFAFA, 4.10:1 on #FFFFFF. See DESIGN-dashboard.md → Known Drift. */
-  --v2-focus: #0284C7;
-  --v2-border-strong: #94A3B8;
-  --v2-mint-border: #14B8A6;
-  --v2-image-frame: #E2E8F0;
+
+  /* Subjects — earthy, distinct, text-safe (>= 5.0:1 on paper). */
+  --v2-bio: #3F6B3A;             /* teff green */
+  --v2-chem: #8A5A00;            /* saffron / ochre */
+  --v2-phys: #2F5F8A;            /* highland-lake blue */
+  --v2-math: #9C5233;            /* clay */
+
+  --v2-focus: #16120E;
+  --v2-image-frame: #E6DCC9;
+  /* Retired: --v2-inverted (unused), --v2-mint-border (unused). */
 }
 
 * {
@@ -50,7 +60,7 @@ html {
 body {
   background-color: var(--v2-bg, #fafafa);
   color: var(--v2-text-primary, #1a1a2e);
-  /* Ethiopic fallbacks: Inter/Spectral have no Amharic glyphs; system-ui on
+  /* Ethiopic fallbacks: Inter/Source Serif have no Amharic glyphs; system-ui on
      Windows/macOS/Android resolves Ebrima/Kefa/Noto automatically, the named
      fallbacks cover Linux and older platforms. */
   font-family: var(--font-inter), system-ui, var(--font-ethiopic), 'Noto Sans Ethiopic', 'Ebrima', 'Abyssinica SIL', sans-serif;
@@ -63,17 +73,18 @@ html[lang='am'] body {
 
 /* --- Typography scale --- */
 .text-display {
-  font-family: var(--font-spectral), Georgia, var(--font-ethiopic), 'Noto Sans Ethiopic', 'Ebrima', 'Abyssinica SIL', serif;
+  font-family: var(--font-serif), Georgia, var(--font-ethiopic-serif), 'Noto Serif Ethiopic', 'Abyssinica SIL', serif;
   font-size: 2rem;
   line-height: 2.5rem;
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .text-heading {
-  font-family: var(--font-spectral), Georgia, var(--font-ethiopic), 'Noto Sans Ethiopic', 'Ebrima', 'Abyssinica SIL', serif;
+  font-family: var(--font-serif), Georgia, var(--font-ethiopic-serif), 'Noto Serif Ethiopic', 'Abyssinica SIL', serif;
   font-size: 1.25rem;
   line-height: 1.75rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 html[lang='am'] .text-display {
@@ -213,23 +224,39 @@ html[lang='am'] .text-heading {
 }
 
 @layer utilities {
+  /* Page titles and wordmark: a text serif, like a textbook chapter head.
+     (Class names keep their `verge-` prefix to avoid a repo-wide rename; the
+     Impact/uppercase Verge treatment is gone.) The Ethiopic serif is named
+     before the generic fallback because Source Serif carries no fidel. */
   .verge-display {
-    /* Ethiopic entry required: Impact/Arial Black/Helvetica carry no fidel —
-       Amharic `v2.*` page titles render here. Same rule as DESIGN.md's stacks. */
-    font-family: Impact, 'Arial Black', 'Helvetica Neue Condensed', Helvetica,
-      var(--font-ethiopic), 'Noto Sans Ethiopic', sans-serif;
-    font-weight: 900;
-    letter-spacing: 0.8px;
-    text-transform: uppercase;
-  }
-  .verge-label {
-    font-family: var(--font-jbmono), 'Space Mono', var(--font-ethiopic),
-      'Noto Sans Ethiopic', 'Courier New', monospace;
-    font-size: 11px;
+    font-family: var(--font-serif), Georgia, var(--font-ethiopic-serif), 'Noto Serif Ethiopic', 'Abyssinica SIL', serif;
     font-weight: 600;
-    letter-spacing: 1.4px;
+    letter-spacing: -0.01em;
+  }
+  /* Labels, kickers, units, column heads: small, tracked, uppercase UI sans. */
+  .verge-label {
+    font-family: var(--font-inter), system-ui, var(--font-ethiopic),
+      'Noto Sans Ethiopic', 'Ebrima', 'Abyssinica SIL', sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
+}
+
+/* Amharic compensation (DESIGN-dashboard.md → Known Drift §11, now closed):
+   fidel marks occupy ~1.3em, connect when tracked, and are unreadable at 11-12px.
+   Uppercase is a no-op for Ethiopic, but letter-spacing and size are not. */
+html[lang='am'] .verge-display {
+  line-height: 1.25;
+  letter-spacing: 0;
+  font-synthesis: none;
+}
+
+html[lang='am'] .verge-label {
+  font-size: 13px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
 }
 
 /* ===========================================================================
@@ -281,7 +308,7 @@ html:has(:where(.mk-surface))::-webkit-scrollbar-thumb:hover {
 
 @layer utilities {
   /* Condensed uppercase display face — marketing only (dashboard keeps
-     .verge-display / Impact; see design-system.ts `marketingTypography`). */
+     .verge-display / serif; see design-system.ts `marketingTypography`). */
   .display {
     font-family: var(--font-anton), Impact, 'Arial Black', var(--font-ethiopic),
       'Noto Sans Ethiopic', sans-serif;

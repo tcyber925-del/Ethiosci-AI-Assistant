@@ -91,7 +91,7 @@ export default function StudentDetailPage() {
               <h2 className="text-lg font-semibold text-foreground mb-3">{ts('weak_areas')}</h2>
               <div className="flex flex-wrap gap-2">
                 {student.weak_areas.map((area: string, i: number) => (
-                  <span key={i} className="px-3 py-1 bg-red-500/10 text-red-400 rounded-full text-sm">{area}</span>
+                  <span key={i} className="px-3 py-1 bg-v2-error/10 text-v2-error rounded-full text-sm">{area}</span>
                 ))}
               </div>
             </div>

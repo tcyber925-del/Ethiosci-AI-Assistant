@@ -52,17 +52,17 @@ interface WeeklySummary {
 }
 
 function healthColor(score: number): string {
-  if (score >= 80) return 'text-green-400'
-  if (score >= 60) return 'text-emerald-400'
-  if (score >= 40) return 'text-yellow-400'
-  return 'text-red-400'
+  if (score >= 80) return 'text-v2-success'
+  if (score >= 60) return 'text-v2-success'
+  if (score >= 40) return 'text-v2-warning'
+  return 'text-v2-error'
 }
 
 function healthBg(score: number): string {
-  if (score >= 80) return 'bg-green-500/10 border-green-500/20'
-  if (score >= 60) return 'bg-emerald-500/10 border-emerald-500/20'
-  if (score >= 40) return 'bg-yellow-500/10 border-yellow-500/20'
-  return 'bg-red-500/10 border-red-500/20'
+  if (score >= 80) return 'bg-v2-success/10 border-v2-success/20'
+  if (score >= 60) return 'bg-v2-success/10 border-v2-success/20'
+  if (score >= 40) return 'bg-v2-warning/10 border-v2-warning/20'
+  return 'bg-v2-error/10 border-v2-error/20'
 }
 
 export default function ParentDashboardPage() {
@@ -224,7 +224,7 @@ export default function ParentDashboardPage() {
             <div className="rounded-xl border border-border bg-card p-4">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-xs text-foreground-muted font-medium">{t('current_streak')}</span>
-                <Zap className="w-4 h-4 text-yellow-400" />
+                <Zap className="w-4 h-4 text-v2-warning" />
               </div>
               <p className="text-2xl font-bold text-foreground">{progress.streak} days</p>
               <p className="text-xs text-foreground-muted mt-1">{progress.total_xp} {t('total_xp_label')}</p>
@@ -257,7 +257,7 @@ export default function ParentDashboardPage() {
                         <span className="text-foreground w-28 truncate shrink-0">{topic}</span>
                         <div className="flex-1 h-2 bg-background-secondary rounded-full overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${score >= 80 ? 'bg-green-400' : score >= 60 ? 'bg-emerald-400' : score >= 40 ? 'bg-yellow-400' : 'bg-red-400'}`}
+                            className={`h-full rounded-full ${score >= 80 ? 'bg-v2-success' : score >= 60 ? 'bg-v2-success' : score >= 40 ? 'bg-v2-warning' : 'bg-v2-error'}`}
                             style={{ width: `${score}%` }}
                           />
                         </div>
@@ -287,7 +287,7 @@ export default function ParentDashboardPage() {
                         </span>
                         <div className="flex-1 h-2 bg-background-secondary rounded-full overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${pct >= 80 ? 'bg-green-400' : pct >= 60 ? 'bg-emerald-400' : pct >= 40 ? 'bg-yellow-400' : 'bg-red-400'}`}
+                            className={`h-full rounded-full ${pct >= 80 ? 'bg-v2-success' : pct >= 60 ? 'bg-v2-success' : pct >= 40 ? 'bg-v2-warning' : 'bg-v2-error'}`}
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -322,7 +322,7 @@ export default function ParentDashboardPage() {
                   {new Date(summary.week_start).toLocaleDateString(locale)} – {new Date(summary.week_end).toLocaleDateString(locale)}
                 </p>
                 {summary.is_low_performance_warning && (
-                  <div className="flex items-center gap-2 text-xs text-red-400 bg-red-500/10 rounded-lg px-3 py-2 mb-3">
+                  <div className="flex items-center gap-2 text-xs text-v2-error bg-v2-error/10 rounded-lg px-3 py-2 mb-3">
                     <AlertTriangle className="w-3 h-3 shrink-0" />
                     {t('performance_needs_attention')}
                   </div>

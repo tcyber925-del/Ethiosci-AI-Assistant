@@ -271,7 +271,7 @@ export function SidebarV2() {
                       href={item.href}
                       className={`relative flex h-11 items-center gap-3 rounded-[20px] border px-3 text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-v2-focus ${
                         active
-                          ? 'border-v2-accent bg-v2-accent text-v2-text-primary'
+                          ? 'border-v2-accent bg-v2-accent text-v2-on-accent'
                           : 'border-v2-border bg-v2-bg text-v2-text-secondary hover:border-v2-accent hover:text-v2-link-hover'
                       }`}
                       title={collapsed ? t(item.labelKey) : undefined}
@@ -288,7 +288,7 @@ export function SidebarV2() {
                           >
                             <span className="verge-label truncate block">{t(item.labelKey)}</span>
                             {item.subtitleKey && (
-                              <span className="text-[10px] text-v2-text-secondary/60 truncate block leading-tight">{t(item.subtitleKey)}</span>
+                              <span className={`text-[11px] truncate block leading-tight ${active ? 'text-v2-on-accent/90' : 'text-v2-text-secondary'}`}>{t(item.subtitleKey)}</span>
                             )}
                           </motion.div>
                         )}

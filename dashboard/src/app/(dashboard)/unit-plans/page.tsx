@@ -134,7 +134,7 @@ export default function UnitPlansPage() {
       </div>
 
       {genMsg && genStatus === 'success' && (
-        <div className="mb-4 px-4 py-3 rounded-lg text-sm flex items-center justify-between bg-green-500/10 text-green-400 border border-green-500/20">
+        <div className="mb-4 px-4 py-3 rounded-lg text-sm flex items-center justify-between bg-v2-success/10 text-v2-success border border-v2-success/20">
           <span className="flex items-center gap-2">
             <CheckCircle className="w-4 h-4" />
             {genMsg}

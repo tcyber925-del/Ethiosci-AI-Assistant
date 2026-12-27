@@ -43,7 +43,7 @@ export function ConversationSidebar({
             <button
               onClick={onNewChat}
               disabled={loading}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-v2-accent text-v2-text-primary rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-v2-accent text-v2-on-accent rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50"
             >
               <Plus className="w-3.5 h-3.5" />
               {ta('new_chat')}
@@ -79,8 +79,8 @@ export function ConversationSidebar({
 
           {!loading && error && (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
-              <AlertCircle className="w-5 h-5 text-red-400" />
-              <p className="text-xs text-red-400">{ta('load_history_error')}</p>
+              <AlertCircle className="w-5 h-5 text-v2-error" />
+              <p className="text-xs text-v2-error">{ta('load_history_error')}</p>
               <button onClick={onRefresh} className="text-xs text-v2-accent hover:underline">
                 {ta('retry')}
               </button>

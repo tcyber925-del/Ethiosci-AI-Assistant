@@ -82,7 +82,7 @@ export default function QuizAttemptDetailPage() {
   }
 
   const roundedScore = Math.round(attempt.score)
-  const scoreColor = roundedScore >= 80 ? 'text-green-400' : roundedScore >= 50 ? 'text-yellow-400' : 'text-red-400'
+  const scoreColor = roundedScore >= 80 ? 'text-v2-success' : roundedScore >= 50 ? 'text-v2-warning' : 'text-v2-error'
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
@@ -111,11 +111,11 @@ export default function QuizAttemptDetailPage() {
             <div
               key={q.id}
               className={`rounded-[20px] border p-5 ${
-                isCorrect ? 'border-green-500/20 bg-green-500/5' : 'border-red-500/20 bg-red-500/5'
+                isCorrect ? 'border-v2-success/20 bg-v2-success/5' : 'border-v2-error/20 bg-v2-error/5'
               }`}
             >
               <div className="flex items-start gap-3">
-                <div className={`p-1 rounded-full ${isCorrect ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
+                <div className={`p-1 rounded-full ${isCorrect ? 'bg-v2-success/20 text-v2-success' : 'bg-v2-error/20 text-v2-error'}`}>
                   {isCorrect ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}
                 </div>
                 <div className="flex-1">
@@ -124,10 +124,10 @@ export default function QuizAttemptDetailPage() {
                   </p>
                   <MarkdownRenderer content={q.question_text} className="text-sm text-v2-text-primary font-medium mb-2" />
                   <p className="text-xs text-v2-text-muted">
-                    {t('your_answer')}: <span className={isCorrect ? 'text-green-400' : 'text-red-400'}>{q.your_answer || '(skipped)'}</span>
+                    {t('your_answer')}: <span className={isCorrect ? 'text-v2-success' : 'text-v2-error'}>{q.your_answer || '(skipped)'}</span>
                   </p>
                   {!isCorrect && (
-                    <p className="text-xs text-green-400 mt-1">
+                    <p className="text-xs text-v2-success mt-1">
                       {t('correct_answer')}: {q.correct_answer}
                     </p>
                   )}
@@ -147,7 +147,7 @@ export default function QuizAttemptDetailPage() {
       </div>
 
       <div className="flex gap-3 justify-center">
-        <Link href="/quiz/take" className="px-6 py-3 bg-v2-accent text-v2-text-primary rounded-lg text-sm font-medium">
+        <Link href="/quiz/take" className="px-6 py-3 bg-v2-accent text-v2-on-accent rounded-lg text-sm font-medium">
           {t('take_another')}
         </Link>
         <Link href="/quiz/history" className="px-6 py-3 border border-v2-border rounded-lg text-sm text-v2-text-muted">

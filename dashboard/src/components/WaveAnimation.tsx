@@ -50,7 +50,8 @@ export function WaveAnimation({
       const totalGap = gap * (bars.length - 1)
       const barW = (canvas.width - totalGap) / bars.length
 
-      const color = source === 'speaker' ? '#22c55e' : '#60a5fa'
+      // Canvas cannot read CSS variables; these mirror --v2-success / --v2-info.
+      const color = source === 'speaker' ? '#2F6B34' : '#2F5F8A'
 
       for (let i = 0; i < bars.length; i++) {
         const barH = Math.max(2 * dpr, bars[i] * canvas.height)

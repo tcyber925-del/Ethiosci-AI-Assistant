@@ -117,7 +117,7 @@ export default function QuizzesPage() {
       </div>
 
       {genMsg && genStatus === 'success' && (
-        <div className="mb-4 px-4 py-3 rounded-lg text-sm flex items-center justify-between bg-green-500/10 text-green-400 border border-green-500/20">
+        <div className="mb-4 px-4 py-3 rounded-lg text-sm flex items-center justify-between bg-v2-success/10 text-v2-success border border-v2-success/20">
           <span className="flex items-center gap-2">
             <CheckCircle className="w-4 h-4" />
             {genMsg}
@@ -160,8 +160,8 @@ export default function QuizzesPage() {
                   <td className="px-5 py-3 text-sm text-foreground-muted">{q.question_count}</td>
                   <td className="px-5 py-3">
                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                      q.status === 'published' ? 'bg-green-500/10 text-green-400' :
-                      q.status === 'draft' ? 'bg-yellow-500/10 text-yellow-400' : 'bg-border/50 text-foreground-muted'
+                      q.status === 'published' ? 'bg-v2-success/10 text-v2-success' :
+                      q.status === 'draft' ? 'bg-v2-warning/10 text-v2-warning' : 'bg-border/50 text-foreground-muted'
                     }`}>{q.status}</span>
                   </td>
                   <td className="px-5 py-3 text-sm text-foreground-muted">{q.created_at?.slice(0, 10)}</td>

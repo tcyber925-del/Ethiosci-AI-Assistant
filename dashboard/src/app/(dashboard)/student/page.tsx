@@ -43,17 +43,17 @@ interface StudentDashboard {
 }
 
 function healthColor(score: number): string {
-  if (score >= 80) return 'text-green-400'
-  if (score >= 60) return 'text-emerald-400'
-  if (score >= 40) return 'text-yellow-400'
-  return 'text-red-400'
+  if (score >= 80) return 'text-v2-success'
+  if (score >= 60) return 'text-v2-success'
+  if (score >= 40) return 'text-v2-warning'
+  return 'text-v2-error'
 }
 
 function healthBg(score: number): string {
-  if (score >= 80) return 'bg-green-500/10 border-green-500/20'
-  if (score >= 60) return 'bg-emerald-500/10 border-emerald-500/20'
-  if (score >= 40) return 'bg-yellow-500/10 border-yellow-500/20'
-  return 'bg-red-500/10 border-red-500/20'
+  if (score >= 80) return 'bg-v2-success/10 border-v2-success/20'
+  if (score >= 60) return 'bg-v2-success/10 border-v2-success/20'
+  if (score >= 40) return 'bg-v2-warning/10 border-v2-warning/20'
+  return 'bg-v2-error/10 border-v2-error/20'
 }
 
 function severityBadgeVariant(severity: string) {
@@ -216,7 +216,7 @@ export default function StudentDashboardPage() {
                         <div className="flex-1 h-2 bg-background-secondary rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all duration-500 ${
-                              score >= 80 ? 'bg-green-400' : score >= 60 ? 'bg-emerald-400' : score >= 40 ? 'bg-yellow-400' : 'bg-red-400'
+                              score >= 80 ? 'bg-v2-success' : score >= 60 ? 'bg-v2-success' : score >= 40 ? 'bg-v2-warning' : 'bg-v2-error'
                             }`}
                             style={{ width: `${score}%` }}
                           />
@@ -233,7 +233,7 @@ export default function StudentDashboardPage() {
               {weak_topics.length > 0 && (
                 <Card variant="accent" className="border-t-red-500/50">
                   <h2 className="text-subhead text-foreground mb-5 flex items-center gap-2">
-                    <Target className="w-4 h-4 text-red-400" />
+                    <Target className="w-4 h-4 text-v2-error" />
                     {t('areas_to_improve')} ({weak_topics.length})
                   </h2>
                   <div className="space-y-3">
@@ -252,7 +252,7 @@ export default function StudentDashboardPage() {
                         {wt.misconceptions.length > 0 && (
                           <div className="mt-3 flex flex-wrap gap-1.5">
                             {wt.misconceptions.map((mc, i) => (
-                              <span key={i} className="px-2 py-0.5 bg-red-500/5 text-red-400/80 rounded text-small">
+                              <span key={i} className="px-2 py-0.5 bg-v2-error/5 text-v2-error/80 rounded text-small">
                                 {mc}
                               </span>
                             ))}
