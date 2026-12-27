@@ -51,6 +51,8 @@ class TestRerankerConfig:
         from src.retrieval import reranker
 
         monkeypatch.setattr(settings, "enable_reranker", True)
+        now = [1000.0]
+        monkeypatch.setattr(reranker.time, "monotonic", lambda: now[0])
         calls = []
 
         def make_model(name):
@@ -67,10 +69,57 @@ class TestRerankerConfig:
         # A different model is unaffected by the failed load.
         good = reranker._get_or_create_cross_encoder("good-model")
         assert good.model == "good-model"
-        # The failed load was transient, so it is retried and can recover.
+        # Within the cooldown window the failed model is not retried.
+        assert reranker._get_or_create_cross_encoder("bad-model") is None
+        assert calls.count("bad-model") == 1
+        # After the cooldown the transient failure is retried and can recover.
+        now[0] += reranker._LOAD_RETRY_COOLDOWN_SECONDS
         recovered = reranker._get_or_create_cross_encoder("bad-model")
         assert recovered.model == "bad-model"
         assert calls.count("bad-model") == 2
+
+    def test_concurrent_model_loads_are_locked(self, monkeypatch):
+        import threading
+
+        from src.retrieval import reranker
+
+        monkeypatch.setattr(settings, "enable_reranker", True)
+        calls = []
+        started = threading.Event()
+        proceed = threading.Event()
+        second_entered = threading.Event()
+        model = types.SimpleNamespace(model="shared")
+
+        def make_model(name):
+            calls.append(name)
+            if len(calls) > 1:
+                second_entered.set()
+            started.set()
+            proceed.wait(2)
+            return model
+
+        fake_st = types.ModuleType("sentence_transformers")
+        fake_st.CrossEncoder = make_model
+        monkeypatch.setitem(sys.modules, "sentence_transformers", fake_st)
+
+        results = []
+
+        def load():
+            results.append(reranker._get_or_create_cross_encoder("shared-model"))
+
+        first = threading.Thread(target=load)
+        second = threading.Thread(target=load)
+        first.start()
+        assert started.wait(2)
+        second.start()
+        second_entered.wait(0.2)
+        proceed.set()
+        first.join(2)
+        second.join(2)
+
+        assert not second_entered.is_set()
+        assert calls == ["shared-model"]
+        assert results == [model, model]
 
     def test_distinct_models_get_distinct_cached_instances(self, monkeypatch):
         from src.retrieval import reranker
