@@ -24,10 +24,13 @@ DEFAULT_INDEX_PATH = os.path.join(_PROJECT_ROOT, "data", "bm25_index.pkl")
 _bm25_index_instance = None
 
 
+_TOKEN_RE = re.compile(r"[^\W_]+")
+
+
 def _tokenize(text: str) -> list[str]:
-    """Simple tokenizer: lowercase, split on non-alphanumeric, remove short tokens."""
+    """Unicode-aware tokenizer: lowercase, split words, drop one-char tokens."""
     text = text.lower()
-    tokens = re.findall(r"[a-z0-9]+", text)
+    tokens = _TOKEN_RE.findall(text)
     return [t for t in tokens if len(t) > 1]
 
 

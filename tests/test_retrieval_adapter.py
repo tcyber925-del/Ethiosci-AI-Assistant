@@ -315,3 +315,46 @@ class TestHybridSearchDegradation:
         assert tmp_index.exists()
         pg.get_all.assert_awaited_once()
         assert len(results) >= 1
+
+
+class TestRerankerOffEventLoop:
+    async def test_hybrid_search_runs_reranker_off_event_loop(self, tmp_index):
+        import threading
+
+        from src.retrieval.adapter import VectorStoreAdapter
+
+        class _ThreadRecordingReranker:
+            def __init__(self):
+                self.thread_id = None
+
+            def rerank(self, query, passages, top_k=3, content_key="content"):
+                self.thread_id = threading.get_ident()
+                return passages[:top_k]
+
+        vector_store = MagicMock()
+        vector_store._get_pg.return_value = _pg_store("fp-rerank")
+        vector_store.query = AsyncMock(
+            return_value={"documents": [], "metadatas": [], "distances": [], "ids": []}
+        )
+        tmp_index.build(
+            documents=["dna carries genetic information"],
+            ids=["bio-1"],
+            metadatas=[{"grade_level": 10}],
+            stamp="fp-rerank",
+        )
+        reranker = _ThreadRecordingReranker()
+        embedder = AsyncMock()
+        embedder.embed_text.return_value = [0.0] * 384
+        adapter = VectorStoreAdapter(
+            embedder=embedder,
+            vector_store=vector_store,
+            bm25_index=tmp_index,
+            reranker=reranker,
+        )
+        event_loop_thread = threading.get_ident()
+
+        results = await adapter.search("dna information", n_results=1)
+
+        assert results
+        assert reranker.thread_id is not None
+        assert reranker.thread_id != event_loop_thread
