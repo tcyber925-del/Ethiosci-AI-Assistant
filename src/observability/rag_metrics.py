@@ -8,6 +8,7 @@ metric label or emitted log.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,10 @@ RAG_EVAL_BASELINE_MRR = "rag.eval.baseline_mrr"
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_BASELINE = _PROJECT_ROOT / "evaluation" / "regression" / "retrieval_baseline.json"
 _DEFAULT_REPORT = _PROJECT_ROOT / "evaluation" / "reports" / "rag_retrieval_report.json"
+# Weekly scheduled evaluations run on Monday; keep a small buffer so a delayed
+# run does not clear the gauges, while an old failed report cannot pin them.
+RAG_EVAL_REPORT_MAX_AGE_SECONDS = 8 * 24 * 60 * 60
+_FUTURE_CLOCK_SKEW_SECONDS = 5 * 60
 
 
 def record_embedding_space_mismatch(source: str = "http") -> None:
@@ -142,11 +147,93 @@ def publish_rag_eval_baseline_metrics(baseline_path: str | Path | None = None) -
         set_gauge(RAG_EVAL_BASELINE_MRR, float(metrics["mrr"]))
 
 
-def publish_latest_rag_eval_report(report_path: str | Path | None = None) -> None:
-    """Publish the most recent gate report gauges if one exists on disk."""
+def _validate_retrieval_eval_report(report: Any) -> dict[str, Any]:
+    if not isinstance(report, dict):
+        raise ValueError("RAG eval report must be a JSON object")
+    metrics = report.get("metrics")
+    if not isinstance(metrics, dict):
+        raise ValueError("RAG eval report must include a metrics object")
+    for key in ("recall_at_k", "mrr", "hit_rate"):
+        value = metrics.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"RAG eval report metric {key!r} must be a number")
+    if not isinstance(report.get("passed"), bool):
+        raise ValueError("RAG eval report must include boolean 'passed'")
+    return report
+
+
+def _report_timestamp(report: dict[str, Any], path: Path | None) -> datetime | None:
+    generated_at = report.get("generated_at")
+    if isinstance(generated_at, str) and generated_at:
+        try:
+            parsed = datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed
+    if path is not None:
+        try:
+            return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+        except OSError:
+            return None
+    return None
+
+
+def _report_is_fresh(
+    report: dict[str, Any],
+    path: Path | None,
+    max_age_seconds: float,
+    now: datetime | None = None,
+) -> bool:
+    timestamp = _report_timestamp(report, path)
+    if timestamp is None:
+        return False
+    current = now or datetime.now(timezone.utc)
+    age = (current - timestamp).total_seconds()
+    return -_FUTURE_CLOCK_SKEW_SECONDS <= age <= max_age_seconds
+
+
+def publish_rag_eval_report(
+    report: dict[str, Any],
+    *,
+    report_path: str | Path | None = None,
+    max_age_seconds: float = RAG_EVAL_REPORT_MAX_AGE_SECONDS,
+    now: datetime | None = None,
+) -> bool:
+    """Validate and publish a report only if it is recent.
+
+    Returns ``False`` for expired reports so a stale failed run cannot pin
+    ``rag_eval_passed`` at 0 and keep the critical alert firing forever.
+    Raises ``ValueError`` for malformed reports.
+    """
+    validated = _validate_retrieval_eval_report(report)
+    path = Path(report_path) if report_path else None
+    if not _report_is_fresh(validated, path, max_age_seconds, now=now):
+        return False
+    record_retrieval_eval(validated)
+    return True
+
+
+def publish_latest_rag_eval_report(
+    report_path: str | Path | None = None,
+    *,
+    max_age_seconds: float = RAG_EVAL_REPORT_MAX_AGE_SECONDS,
+    now: datetime | None = None,
+) -> bool:
+    """Publish the most recent gate report gauges if it exists and is fresh."""
     path = Path(report_path) if report_path else _DEFAULT_REPORT
     try:
         report = json.loads(path.read_text())
     except (OSError, ValueError):
-        return
-    record_retrieval_eval(report)
+        return False
+    try:
+        return publish_rag_eval_report(
+            report,
+            report_path=path,
+            max_age_seconds=max_age_seconds,
+            now=now,
+        )
+    except ValueError:
+        return False

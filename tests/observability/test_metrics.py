@@ -118,3 +118,22 @@ class TestTimer:
     def test_timer_records_duration(self):
         with Timer("dur"):
             pass
+
+
+def test_prometheus_text_snapshots_series_under_metric_lock():
+    import threading
+
+    r = MetricsRegistry()
+    c = r.counter("requests_total")
+    c.inc(labels={"module": "pii"})
+    result = {}
+    c._lock.acquire()
+    try:
+        t = threading.Thread(target=lambda: result.setdefault("text", r.prometheus_text()))
+        t.start()
+        t.join(0.2)
+        assert t.is_alive()
+    finally:
+        c._lock.release()
+    t.join(2)
+    assert 'requests_total{module="pii"} 1' in result["text"]

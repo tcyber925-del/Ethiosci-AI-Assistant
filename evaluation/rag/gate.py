@@ -269,10 +269,14 @@ def write_retrieval_report(
     report: dict[str, Any],
     report_dir: str | Path = "evaluation/reports",
 ) -> Path:
-    """Persist the gate report as JSON and return its path."""
+    """Persist the gate report as JSON with a timestamp and return its path."""
+    payload = {
+        **report,
+        "generated_at": report.get("generated_at") or datetime.now(timezone.utc).isoformat(),
+    }
     path = Path(report_dir) / "rag_retrieval_report.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as handle:
-        json.dump(report, handle, indent=2)
+        json.dump(payload, handle, indent=2)
         handle.write("\n")
     return path

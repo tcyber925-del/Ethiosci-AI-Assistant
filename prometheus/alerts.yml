@@ -112,4 +112,4 @@ groups:
           severity: critical
         annotations:
           summary: "RAG retrieval gate failed"
-          description: "python -m evaluation.rag reported one or more regressions against the committed baseline."
+          description: "The scheduled evaluation workflow posted a recent python -m evaluation.rag report with one or more regressions against the committed baseline."

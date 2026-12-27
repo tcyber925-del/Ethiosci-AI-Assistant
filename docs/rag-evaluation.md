@@ -94,14 +94,26 @@ snapshot and refresh the baseline as part of the ingestion change.
 
 ## Observability and alerts
 
-`python -m evaluation.rag` records the gate result as Prometheus gauges
+`python -m evaluation.rag` writes a timestamped report
+(`generated_at`) and records the gate result as Prometheus gauges
 (`rag_eval_recall_at_k`, `rag_eval_mrr`, `rag_eval_hit_rate`,
-`rag_eval_passed`, `rag_eval_regressions`) and compares them with the
-committed baseline (`rag_eval_baseline_recall_at_k`,
-`rag_eval_baseline_mrr`). The app publishes the committed baseline at startup
-so Grafana panels and alerts can report drops even before a gate report is
-present. See `docs/runbook.md` for the alert thresholds and the full RAG
-observability table.
+`rag_eval_passed`, `rag_eval_regressions`) in its own process. Because that
+CLI process exits immediately, deployed metrics come from the scheduled
+**Agent Evaluation** workflow (`.github/workflows/evaluate.yml`): it runs the
+gate, then posts the report JSON to the deployed admin endpoint via
+`POST /admin/rag-eval-report` with `X-API-Key: $INTERNAL_API_KEY`. The API
+records the gauges in its own registry, where Prometheus scrapes `/metrics`.
+The workflow still fails when the gate reports a regression, while the posted
+`rag_eval_passed=0` and regression count drive the alerts.
+
+The app publishes the committed baseline at startup
+(`rag_eval_baseline_recall_at_k`, `rag_eval_baseline_mrr`) and only republishes
+a local `evaluation/reports/rag_retrieval_report.json` if it is fresh. Reports
+older than 8 days (by `generated_at`, or file mtime for legacy reports) are
+ignored by both startup and the admin endpoint, so a stale failed report
+cannot pin `rag_eval_passed=0` and keep `RagEvalGateFailed` firing. See
+`docs/runbook.md` for the alert thresholds and the full RAG observability
+table.
 
 ## Ragas and the heuristic fallback
 

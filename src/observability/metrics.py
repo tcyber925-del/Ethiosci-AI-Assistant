@@ -134,22 +134,32 @@ class MetricsRegistry:
     def prometheus_text(self) -> str:
         lines: list[str] = []
         with self._lock:
-            for name, c in self._counters.items():
-                safe = _safe_name(name)
-                lines.append(f"# HELP {safe} Counter metric")
-                lines.append(f"# TYPE {safe} counter")
-                lines.extend(self._samples(safe, c._series, c._value))
-            for name, g in self._gauges.items():
-                safe = _safe_name(name)
-                lines.append(f"# HELP {safe} Gauge metric")
-                lines.append(f"# TYPE {safe} gauge")
-                lines.extend(self._samples(safe, g._series, g._value))
-            for name, h in self._histograms.items():
-                safe = _safe_name(name)
-                lines.append(f"# HELP {safe} Histogram metric")
-                lines.append(f"# TYPE {safe} histogram")
-                lines.extend(self._samples(safe, h._series, h._value))
+            counters = list(self._counters.items())
+            gauges = list(self._gauges.items())
+            histograms = list(self._histograms.items())
+        for name, c in counters:
+            safe = _safe_name(name)
+            lines.append(f"# HELP {safe} Counter metric")
+            lines.append(f"# TYPE {safe} counter")
+            lines.extend(self._snapshot_samples(safe, c))
+        for name, g in gauges:
+            safe = _safe_name(name)
+            lines.append(f"# HELP {safe} Gauge metric")
+            lines.append(f"# TYPE {safe} gauge")
+            lines.extend(self._snapshot_samples(safe, g))
+        for name, h in histograms:
+            safe = _safe_name(name)
+            lines.append(f"# HELP {safe} Histogram metric")
+            lines.append(f"# TYPE {safe} histogram")
+            lines.extend(self._snapshot_samples(safe, h))
         return "\n".join(lines) + "\n"
+
+    @classmethod
+    def _snapshot_samples(cls, name: str, metric: Counter | Gauge | Histogram) -> list[str]:
+        with metric._lock:
+            series = dict(metric._series)
+            value = metric._value
+        return cls._samples(name, series, value)
 
     @staticmethod
     def _samples(name: str, series: dict[_LabelKey, float], value: float) -> list[str]:

@@ -266,3 +266,141 @@ def test_bm25_missing_and_unreadable_are_counted(monkeypatch, tmp_path):
 
     bad_index.clear()
     assert cleared.call_count == 1
+
+
+def test_publish_latest_rag_eval_report_ignores_expired_report(monkeypatch, tmp_path):
+    import json
+
+    _, gauges, _ = _capture(monkeypatch)
+    report_path = tmp_path / "rag_retrieval_report.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2020-01-01T00:00:00+00:00",
+                "metrics": {"recall_at_k": 0.0, "mrr": 0.0, "hit_rate": 0.0},
+                "passed": False,
+                "regressions": ["old failure"],
+            }
+        )
+    )
+
+    rag_metrics.publish_latest_rag_eval_report(report_path)
+
+    assert gauges == []
+
+
+def test_publish_latest_rag_eval_report_publishes_fresh_report(monkeypatch, tmp_path):
+    import json
+    from datetime import datetime, timezone
+
+    _, gauges, _ = _capture(monkeypatch)
+    report_path = tmp_path / "rag_retrieval_report.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "metrics": {"recall_at_k": 1.0, "mrr": 0.833, "hit_rate": 1.0},
+                "passed": False,
+                "regressions": ["fresh failure"],
+            }
+        )
+    )
+
+    rag_metrics.publish_latest_rag_eval_report(report_path)
+
+    values = {name: value for name, value, _ in gauges}
+    assert values["rag.eval.recall_at_k"] == 1.0
+    assert values["rag.eval.passed"] == 0.0
+
+
+def test_publish_latest_rag_eval_report_uses_mtime_for_legacy_report(monkeypatch, tmp_path):
+    import json
+    import os
+    import time
+
+    _, gauges, _ = _capture(monkeypatch)
+    report_path = tmp_path / "rag_retrieval_report.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "metrics": {"recall_at_k": 0.0, "mrr": 0.0, "hit_rate": 0.0},
+                "passed": False,
+                "regressions": ["legacy failure"],
+            }
+        )
+    )
+    stale = time.time() - 30 * 24 * 60 * 60
+    os.utime(report_path, (stale, stale))
+
+    rag_metrics.publish_latest_rag_eval_report(report_path)
+
+    assert gauges == []
+
+
+def test_write_retrieval_report_stamps_generated_at(tmp_path):
+    from datetime import datetime
+
+    from evaluation.rag.gate import write_retrieval_report
+
+    path = write_retrieval_report(
+        {
+            "metrics": {"recall_at_k": 1.0, "mrr": 1.0, "hit_rate": 1.0},
+            "passed": True,
+            "regressions": [],
+        },
+        tmp_path,
+    )
+
+    import json
+
+    report = json.loads(path.read_text())
+    generated_at = datetime.fromisoformat(report["generated_at"])
+    assert generated_at.tzinfo is not None
+
+
+def test_publish_rag_eval_report_rejects_stale_report(monkeypatch, tmp_path):
+    _, gauges, _ = _capture(monkeypatch)
+
+    recorded = rag_metrics.publish_rag_eval_report(
+        {
+            "generated_at": "2020-01-01T00:00:00+00:00",
+            "metrics": {"recall_at_k": 0.0, "mrr": 0.0, "hit_rate": 0.0},
+            "passed": False,
+            "regressions": ["old"],
+        }
+    )
+
+    assert recorded is False
+    assert gauges == []
+
+
+async def test_admin_rag_eval_endpoint_records_fresh_report(monkeypatch):
+    from fastapi import HTTPException
+
+    from src.api import admin
+    from src.observability import rag_metrics
+
+    captured = []
+
+    def fake_publish(report):
+        captured.append(report)
+        return True
+
+    monkeypatch.setattr(rag_metrics, "publish_rag_eval_report", fake_publish)
+    report = {
+        "generated_at": "2026-12-27T00:00:00+00:00",
+        "metrics": {"recall_at_k": 1.0, "mrr": 0.9, "hit_rate": 1.0},
+        "passed": True,
+        "regressions": [],
+    }
+
+    result = await admin.publish_rag_eval_report_endpoint(report, None)
+    assert result["recorded"] is True
+    assert captured == [report]
+
+    monkeypatch.setattr(rag_metrics, "publish_rag_eval_report", lambda report: False)
+    import pytest
+
+    with pytest.raises(HTTPException) as exc:
+        await admin.publish_rag_eval_report_endpoint(report, None)
+    assert exc.value.status_code == 400
