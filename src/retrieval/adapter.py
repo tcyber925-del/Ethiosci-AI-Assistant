@@ -147,7 +147,9 @@ class VectorStoreAdapter:
 
         merged = self._merge_results(dense_results, bm25_results)
 
-        reranked = self.reranker.rerank(query, merged, top_k=n_results)
+        reranked = await asyncio.to_thread(
+            self.reranker.rerank, query, merged, top_k=n_results
+        )
 
         return [
             RetrievalResult(

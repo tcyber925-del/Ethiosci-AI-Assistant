@@ -391,9 +391,21 @@ app.add_middleware(
 )
 
 
+def _safe_log_path(request: Request) -> str:
+    """Route template when available, avoiding identifiers in raw paths."""
+    scope = getattr(request, "scope", None)
+    route = scope.get("route") if isinstance(scope, dict) else None
+    route_path = getattr(route, "path", None)
+    if isinstance(route_path, str) and route_path:
+        return route_path
+    url = getattr(request, "url", None)
+    path = getattr(url, "path", None)
+    return path if isinstance(path, str) else str(url or "")
+
+
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError):
-    logger.warning("app_error", code=exc.code, status=exc.status, path=str(request.url))
+    logger.warning("app_error", code=exc.code, status=exc.status, path=_safe_log_path(request))
     return JSONResponse(status_code=exc.status, content=exc.to_dict())
 
 
@@ -404,7 +416,7 @@ async def embedding_mismatch_handler(request: Request, exc: EmbeddingDimensionMi
     from src.observability.rag_metrics import record_embedding_space_mismatch
 
     record_embedding_space_mismatch("http")
-    logger.warning("embedding_space_mismatch", error=str(exc), path=str(request.url))
+    logger.warning("embedding_space_mismatch", error=str(exc), path=_safe_log_path(request))
     return JSONResponse(
         status_code=409,
         content={"error": {"code": "embedding_space_mismatch", "detail": str(exc)}},
@@ -413,7 +425,7 @@ async def embedding_mismatch_handler(request: Request, exc: EmbeddingDimensionMi
 
 @app.exception_handler(Exception)
 async def generic_error_handler(request: Request, exc: Exception):
-    logger.exception("unhandled_error", path=str(request.url))
+    logger.exception("unhandled_error", path=_safe_log_path(request))
     return JSONResponse(
         status_code=500,
         content={"error": {"code": "internal_error", "detail": "An unexpected error occurred"}},
