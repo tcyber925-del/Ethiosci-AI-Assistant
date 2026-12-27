@@ -69,6 +69,9 @@ def _stream_error_chunk(exc: Exception) -> TokenChunk:
     response has started the status line cannot change.
     """
     if isinstance(exc, EmbeddingDimensionMismatchError):
+        from src.observability.rag_metrics import record_embedding_space_mismatch
+
+        record_embedding_space_mismatch("stream")
         return TokenChunk(
             delta="",
             done=True,

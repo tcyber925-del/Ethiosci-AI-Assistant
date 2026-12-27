@@ -3,6 +3,7 @@ import hmac
 import os
 import tempfile
 from datetime import datetime, timezone
+from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -147,6 +148,23 @@ async def run_langsmith_eval(
     except Exception as e:
         logger.error("langsmith_eval_error", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/rag-eval-report")
+async def publish_rag_eval_report_endpoint(
+    report: dict[str, Any],
+    _: User | None = Depends(require_admin_or_internal_key),
+):
+    """Record a retrieval-gate report in the deployed process for /metrics."""
+    from src.observability.rag_metrics import publish_rag_eval_report
+
+    try:
+        recorded = publish_rag_eval_report(report)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    if not recorded:
+        raise HTTPException(status_code=400, detail="stale or invalid RAG eval report")
+    return {"recorded": True, "passed": bool(report.get("passed"))}
 
 
 @router.get("/dashboard")

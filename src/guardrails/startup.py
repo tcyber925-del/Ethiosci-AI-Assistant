@@ -4,6 +4,11 @@ import httpx
 import structlog
 
 from src.config import settings
+from src.observability.rag_metrics import (
+    publish_latest_rag_eval_report,
+    publish_rag_eval_baseline_metrics,
+)
+from src.rag.embedding_space import log_embedding_space_profile
 from src.retrieval.bm25 import DEFAULT_INDEX_PATH
 from src.retrieval.reranker import log_reranker_backend
 
@@ -54,6 +59,12 @@ async def run_startup_checks() -> list[str]:
 
     # Report the reranker that can actually run, not just the config flag.
     log_reranker_backend()
+    await log_embedding_space_profile()
+
+    # Publish the committed retrieval gate baseline (and the latest report, if
+    # one exists) so dashboards can compare current scores against the baseline.
+    publish_rag_eval_baseline_metrics()
+    publish_latest_rag_eval_report()
 
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:

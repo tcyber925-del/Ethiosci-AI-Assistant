@@ -25,6 +25,21 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements.txt
+      - name: Run RAG retrieval gate and publish metrics
+        if: github.event_name != 'pull_request'
+        env:
+          API_BASE: https://ethiobio-api.onrender.com
+          INTERNAL_API_KEY: ${{ secrets.INTERNAL_API_KEY }}
+        run: |
+          set +e
+          python -m evaluation.rag --report-dir /tmp/rag-eval
+          GATE_RC=$?
+          set -e
+          curl -fsS -X POST "$API_BASE/admin/rag-eval-report" \
+            -H "X-API-Key: $INTERNAL_API_KEY" \
+            -H 'Content-Type: application/json' \
+            --data-binary @/tmp/rag-eval/rag_retrieval_report.json
+          exit "$GATE_RC"
       - name: Sync LangSmith datasets
         env:
           LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}

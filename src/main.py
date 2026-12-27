@@ -393,11 +393,14 @@ app.add_middleware(
 
 def _safe_log_path(request: Request) -> str:
     """Route template when available, avoiding identifiers in raw paths."""
-    route = request.scope.get("route")
+    scope = getattr(request, "scope", None)
+    route = scope.get("route") if isinstance(scope, dict) else None
     route_path = getattr(route, "path", None)
     if isinstance(route_path, str) and route_path:
         return route_path
-    return request.url.path
+    url = getattr(request, "url", None)
+    path = getattr(url, "path", None)
+    return path if isinstance(path, str) else str(url or "")
 
 
 @app.exception_handler(AppError)
@@ -410,6 +413,9 @@ async def app_error_handler(request: Request, exc: AppError):
 async def embedding_mismatch_handler(request: Request, exc: EmbeddingDimensionMismatchError):
     # A provider/model switch without re-ingestion is a configuration problem,
     # not an internal error: return the actionable message the user can act on.
+    from src.observability.rag_metrics import record_embedding_space_mismatch
+
+    record_embedding_space_mismatch("http")
     logger.warning("embedding_space_mismatch", error=str(exc), path=_safe_log_path(request))
     return JSONResponse(
         status_code=409,

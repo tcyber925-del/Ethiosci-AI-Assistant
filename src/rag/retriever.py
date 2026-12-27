@@ -2,6 +2,7 @@ from typing import Optional
 
 import structlog
 
+from src.observability.rag_metrics import record_topic_filter_fallback
 from src.rag.embedder import Embedder
 from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
@@ -60,6 +61,7 @@ class Retriever:
             )
 
         if not retrieved and topic:
+            record_topic_filter_fallback()
             logger.warning(
                 "topic_filter_excluded_all",
                 topic=topic,
