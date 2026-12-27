@@ -11,7 +11,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import structlog
+
 from src.config import settings
+
+logger = structlog.get_logger()
 
 LOCAL_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
@@ -188,3 +192,61 @@ def validate_embedding_batch(embeddings: list[list[float]]) -> int | None:
             f"{sorted(dimensions)}; a single batch must come from one embedding model."
         )
     return dimensions.pop()
+
+
+async def log_embedding_space_profile(vector_store=None) -> dict:
+    """Log the configured and stored embedding-space profile at startup.
+
+    Only model/dimension/chunk-count metadata is logged; no learner query text
+    or vector values are included. Database failures are reported as a field
+    instead of crashing startup.
+    """
+    configured_model = configured_embedding_model()
+    configured_dimension = settings.embedding_dimension
+    spaces: list[EmbeddingSpace] = []
+    stored_error: str | None = None
+    try:
+        if vector_store is None:
+            from src.rag.pgvector_store import PGVectorStore
+
+            vector_store = PGVectorStore()
+        getter = getattr(vector_store, "embedding_spaces", None)
+        if getter is not None:
+            spaces = await getter()
+        else:
+            # Test doubles/adapters may wrap the pgvector store.
+            pg_store = vector_store._get_pg() if hasattr(vector_store, "_get_pg") else None
+            if pg_store is not None and hasattr(pg_store, "embedding_spaces"):
+                spaces = await pg_store.embedding_spaces()
+    except Exception as exc:  # noqa: BLE001 - startup must not fail on profile read
+        stored_error = type(exc).__name__
+
+    dimensions = sorted({space.dimension for space in spaces})
+    stored_models = sorted({space.model for space in spaces if space.model})
+    stored_fields = {
+        "dimension": dimensions[0] if len(dimensions) == 1 else None,
+        "dimensions": dimensions,
+        "models": stored_models,
+        "chunk_count": sum(space.count for space in spaces),
+    }
+    configured_model_in_store = configured_model in stored_models if stored_models else None
+    fields = {
+        "configured_model": configured_model,
+        "configured_dimension": configured_dimension,
+        "configured_model_in_store": configured_model_in_store,
+        "stored_profile": describe_spaces(spaces),
+        "stored_spaces": [
+            {"dimension": space.dimension, "model": space.model, "chunks": space.count}
+            for space in sorted(spaces, key=lambda item: (item.dimension, item.model or ""))
+        ],
+        **stored_fields,
+    }
+    if stored_error is not None:
+        fields["stored_error"] = stored_error
+
+    inconsistent = len(dimensions) > 1 or len(stored_models) > 1
+    if inconsistent or configured_model_in_store is False or stored_error is not None:
+        logger.warning("embedding_space_profile", **fields)
+    else:
+        logger.info("embedding_space_profile", **fields)
+    return fields

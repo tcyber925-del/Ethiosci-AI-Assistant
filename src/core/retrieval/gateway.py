@@ -10,6 +10,7 @@ from src.config import settings
 from src.core.retrieval.jina_reranker import JinaReranker
 from src.core.retrieval.models import RetrievalResult, RoutingPlan, TextMatch
 from src.core.retrieval.ranking import TrustRanker
+from src.observability.rag_metrics import record_reranker_fallback
 
 if TYPE_CHECKING:
     from src.core.knowledge_registry.models import KnowledgeObject
@@ -94,10 +95,15 @@ class RetrievalGateway:
         """
         if plan is None:
             scope = _SCOPE_WORKSPACE if workspace_id else _SCOPE_ANY
+            # Push workspace ownership into the vector query so other
+            # tenants' nearest neighbors cannot fill the candidate window
+            # before post-hydration scope filtering.
+            where = {"workspace_id": {"$eq": workspace_id}} if workspace_id else None
             return await self._search_layer(
                 q,
                 workspace_id,
                 limit,
+                where=where,
                 scope=scope,
                 owner_id=user_id,
             )
@@ -313,6 +319,7 @@ class RetrievalGateway:
             try:
                 rerank_scores = await self._reranker.rerank(q, raw["documents"])
             except Exception:
+                record_reranker_fallback("jina")
                 logger.warning("reranker_failed_falling_back", query=q[:50])
 
         chunk_ids = raw.get("ids") or []
@@ -336,9 +343,7 @@ class RetrievalGateway:
                 # synthesize the result from chunk metadata instead.
                 if not self._legacy_in_scope(scope, requested_layer, metadata):
                     continue
-                legacy_id = (
-                    chunk_ids[i] if i < len(chunk_ids) else f"legacy-chunk-{i}"
-                )
+                legacy_id = chunk_ids[i] if i < len(chunk_ids) else f"legacy-chunk-{i}"
                 entry = seen.setdefault(
                     legacy_id,
                     {

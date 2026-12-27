@@ -25,6 +25,7 @@ from evaluation.rag.corpus import (
     RetrievalGateError,
     load_chroma_corpus,
 )
+from src.observability.rag_metrics import record_retrieval_eval
 from src.retrieval.bm25 import BM25Index
 
 RETRIEVAL_PATH = "bm25"
@@ -100,7 +101,15 @@ def evaluate_retrieval(
     k: int | None = None,
 ) -> dict[str, Any]:
     """Score every fixed query against the corpus with BM25."""
-    top_k = int(k or dataset.get("k", 5))
+    raw_k = dataset.get("k") if k is None else k
+    if raw_k is None:
+        raw_k = 5
+    try:
+        top_k = int(raw_k)
+    except (TypeError, ValueError) as exc:
+        raise RetrievalGateError(f"invalid k: {raw_k!r}") from exc
+    if top_k < 1:
+        raise RetrievalGateError(f"k must be >= 1, got {top_k}")
     known_ids = {chunk.id for chunk in chunks}
     unknown = sorted(
         {
@@ -251,6 +260,7 @@ def run_retrieval_gate(
             handle.write("\n")
         report["regressions"] = []
         report["passed"] = True
+        record_retrieval_eval(report)
         return report
 
     if baseline is None:
@@ -259,6 +269,7 @@ def run_retrieval_gate(
         regressions = compare_to_baseline(report, baseline)
     report["regressions"] = regressions
     report["passed"] = not regressions
+    record_retrieval_eval(report)
     return report
 
 
@@ -266,10 +277,14 @@ def write_retrieval_report(
     report: dict[str, Any],
     report_dir: str | Path = "evaluation/reports",
 ) -> Path:
-    """Persist the gate report as JSON and return its path."""
+    """Persist the gate report as JSON with a timestamp and return its path."""
+    payload = {
+        **report,
+        "generated_at": report.get("generated_at") or datetime.now(timezone.utc).isoformat(),
+    }
     path = Path(report_dir) / "rag_retrieval_report.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as handle:
-        json.dump(report, handle, indent=2)
+        json.dump(payload, handle, indent=2)
         handle.write("\n")
     return path

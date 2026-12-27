@@ -82,13 +82,12 @@ def _translate_where(where: dict, params: dict) -> str:
                     "AND ko_scope.workspace_id IS NOT NULL)"
                 )
             continue
-        clauses.append(
-            f"COALESCE(knowledge_embeddings.metadata->>'{key}', '') = :{param}"
-        )
+        clauses.append(f"COALESCE(knowledge_embeddings.metadata->>'{key}', '') = :{param}")
         params[param] = str(value)
     if not clauses:
         raise ValueError("Empty where clause")
     return " AND ".join(clauses)
+
 
 # Group the vectors currently stored by their actual dimension and the model
 # recorded when they were written. array_length() is the ground truth for
@@ -124,6 +123,7 @@ _EMBEDDING_INDEX_LOCK_KEY = 0x454D4245  # "EMBE"
 
 def _clear_space_profile_cache() -> None:
     _space_profile_cache.clear()
+
 
 # The BM25 staleness check asks for the fingerprint on every hybrid search.
 # A short TTL keeps that from becoming a full-table aggregate per query. The
@@ -269,11 +269,7 @@ class PGVectorStore:
 
     async def _load_embedding_spaces(self, session, use_cache: bool = True) -> list[EmbeddingSpace]:
         cached = _space_profile_cache.get(_SPACE_CACHE_KEY)
-        if (
-            use_cache
-            and cached
-            and (time.monotonic() - cached[0]) < _SPACE_CACHE_TTL_SECONDS
-        ):
+        if use_cache and cached and (time.monotonic() - cached[0]) < _SPACE_CACHE_TTL_SECONDS:
             return list(cached[1])
         result = await session.execute(_EMBEDDING_SPACE_SQL)
         spaces: list[EmbeddingSpace] = []
@@ -289,6 +285,12 @@ class PGVectorStore:
             )
         _space_profile_cache[_SPACE_CACHE_KEY] = (time.monotonic(), spaces)
         return spaces
+
+    async def embedding_spaces(self) -> list[EmbeddingSpace]:
+        """Profile of the embedding spaces stored in the index (for startup logs)."""
+        factory = async_session_factory()
+        async with factory() as session:
+            return await self._load_embedding_spaces(session)
 
     async def embedding_dimension(self) -> int:
         """Dimension of the stored vectors, for callers that need a placeholder.

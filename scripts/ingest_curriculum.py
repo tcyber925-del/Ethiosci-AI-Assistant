@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from src.config import settings
 from src.ingestion.textbook import derive_topic_from_unit, extract_topic
 from src.rag.embedder import Embedder
+from src.rag.embedding_space import EmbeddingDimensionMismatchError
 from src.rag.topic import normalize_topic
 from src.rag.vector_store import VectorStore
 
@@ -808,6 +809,8 @@ async def process_file(
                 pages = [{"text": f.read(), "page_number": 0}]
         else:
             return 0
+    except EmbeddingDimensionMismatchError:
+        raise
     except Exception as e:
         print(f"    Extraction error: {e}")
         return 0
@@ -912,6 +915,10 @@ async def process_file(
         )
         print(f"    Stored {len(chunks)} chunks in vector store")
         return len(chunks)
+    except EmbeddingDimensionMismatchError:
+        # Configuration error: re-raise so operators stop instead of
+        # continuing with a partially inconsistent corpus.
+        raise
     except Exception as e:
         print(f"    Embedding/storage error: {e}")
         return 0
