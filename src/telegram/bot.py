@@ -1592,7 +1592,7 @@ async def _speak_quiz_question(update: Update, context, q: dict) -> None:
         return
     lang = _lang(context)
     voice_id = user_data.get("voice_id")
-    tts_language = voice_language(voice_id) or ("am" if lang == "am" else "en")
+    tts_language = voice_language(voice_id) or (lang if lang in ("am", "om") else "en")
     try:
         result = await _speech_registry.synthesize(text, language=tts_language, voice=voice_id)
         audio = io.BytesIO(result.audio_bytes)

@@ -170,6 +170,10 @@ class Settings(BaseSettings):
     langsmith_workspace_id: Optional[str] = None  # org-scoped API keys
 
     telegram_voice_max_size: int = 20_971_520  # 20 MB (Telegram voice file limit)
+    # API voice endpoints have provider-specific limits (Addis STT is 10 MB)
+    # and a cap on paid TTS input length consistent with Telegram MAX_TTS_LENGTH.
+    voice_api_max_upload_bytes: int = 10_485_760
+    voice_tts_max_chars: int = 2000
     audio_storage_path: str = "./data/audio_recordings"
     audio_retention_days: int = 90
 

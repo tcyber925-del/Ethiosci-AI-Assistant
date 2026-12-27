@@ -33,6 +33,17 @@ SAFETY_PROMPT_AM = """እርስዎ የEthioSci ደህንነት ተቆጣጣሪ �
 በJSON ብቻ ይመልሱ፦
 {{"safe": true/false, "issues": ["issue1"], "score": 0.0-1.0, "suggestions": ["suggestion"]}}"""
 
+SAFETY_PROMPT_OM = """Ati EthioSci Safety Agent dha. Qabiyyee saayinsii armaan gadii kanneen ilaali:
+1. Sirna qajeelfama (maqaa, adeemsa, lakkoofsa)
+2. Sadarkaa kutaa barataa
+3. Nageenya (qabiyyee miidhaa geessisu hin qabu)
+4. Waliigaltee siirna barnootaa
+5. Ifa ta'uu
+6. Qulqullina afaanii (Afaan Oromo sirrii)
+
+Deebii JSON qofa kennaa:
+{{"safe": true/false, "issues": ["issue1"], "score": 0.0-1.0, "suggestions": ["suggestion"]}}"""
+
 MAX_RETRIES = 2
 RETRY_DELAY = 0.5
 
@@ -125,9 +136,12 @@ class SafetyNode:
         }
         lang_name = lang_names.get(state.language, "English")
 
-        prompt_template = (
-            SAFETY_PROMPT_EN if state.language in ("en", "om") else SAFETY_PROMPT_AM
-        )
+        if state.language == "om":
+            prompt_template = SAFETY_PROMPT_OM
+        elif state.language == "en":
+            prompt_template = SAFETY_PROMPT_EN
+        else:
+            prompt_template = SAFETY_PROMPT_AM
         safety_prompt = prompt_template.format(language=lang_name)
 
         messages = [

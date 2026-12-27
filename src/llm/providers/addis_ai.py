@@ -18,6 +18,7 @@ import httpx
 import structlog
 
 from src.config import get_addis_api_key, get_addis_base_url, settings
+from src.llm.language import LANGUAGE_MARKER_PREFIX
 from src.llm.providers.base import ChatResponse, LLMProvider, ProviderInfo, UsageInfo
 
 logger = structlog.get_logger()
@@ -65,6 +66,15 @@ def _build_request_payload(
         if role == "system":
             if text.startswith("__model__:"):
                 continue
+            if text.startswith(LANGUAGE_MARKER_PREFIX):
+                marker_language = text.split(":", 1)[1].strip().lower()
+                if marker_language in ("am", "om"):
+                    target_language = marker_language
+                    continue
+                raise NotImplementedError(
+                    "Addis AI supports Amharic and Afaan Oromo only "
+                    f"({marker_language or 'unspecified'} requested)"
+                )
             if text:
                 system_parts.append(text)
             continue
@@ -153,11 +163,11 @@ def _parse_stream_line(line: str) -> str:
         return ""
     error = payload.get("error")
     if error:
+        code = ""
         if isinstance(error, dict):
-            message = error.get("message") or error.get("code") or str(error)
-        else:
-            message = str(error)
-        raise RuntimeError(f"Addis AI stream error: {message}")
+            code = str(error.get("code") or error.get("status") or "")
+        logger.warning("addis_ai_stream_error_event", error_code=code or "unknown")
+        raise RuntimeError("Addis AI stream error")
     return _extract_text(payload)
 
 
@@ -239,8 +249,8 @@ class AddisAIProvider(LLMProvider):
             json=payload,
         )
         if not (200 <= response.status_code < 300):
-            logger.error("addis_ai_chat_failed", status=response.status_code, body=response.text)
-            raise RuntimeError(f"Addis AI chat failed: {response.status_code} {response.text}")
+            logger.error("addis_ai_chat_failed", status=response.status_code)
+            raise RuntimeError(f"Addis AI chat failed: {response.status_code}")
 
         result = response.json()
         root = result.get("data") if isinstance(result.get("data"), dict) else result
@@ -326,7 +336,7 @@ class AddisAIProvider(LLMProvider):
             self._healthy = 200 <= response.status_code < 300
             return self._healthy
         except Exception as exc:
-            logger.debug("addis_ai_health_failed", error=str(exc))
+            logger.debug("addis_ai_health_failed", error_type=type(exc).__name__)
             self._healthy = False
             return False
 

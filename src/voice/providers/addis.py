@@ -126,8 +126,8 @@ class AddisProvider(SpeechProvider):
             )
 
         if response.status_code != 200:
-            logger.error("addis_stt_failed", status=response.status_code, body=response.text)
-            raise RuntimeError(f"Addis STT failed: {response.status_code} {response.text}")
+            logger.error("addis_stt_failed", status=response.status_code)
+            raise RuntimeError(f"Addis STT failed: {response.status_code}")
 
         result = response.json()
         data = result.get("data") or {}
@@ -186,8 +186,8 @@ class AddisProvider(SpeechProvider):
             )
 
         if not (200 <= response.status_code < 300):
-            logger.error("addis_tts_failed", status=response.status_code, body=response.text)
-            raise RuntimeError(f"Addis TTS failed: {response.status_code} {response.text}")
+            logger.error("addis_tts_failed", status=response.status_code)
+            raise RuntimeError(f"Addis TTS failed: {response.status_code}")
 
         data = response.json().get("data") or {}
         duration = float(data.get("duration_seconds") or 0.0)
@@ -205,7 +205,7 @@ class AddisProvider(SpeechProvider):
 
         audio_url = data.get("audio_url")
         if not audio_url:
-            raise RuntimeError(f"Addis TTS returned no audio: {response.text}")
+            raise RuntimeError("Addis TTS returned no audio_url")
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             audio_response = await client.get(audio_url)
@@ -213,7 +213,6 @@ class AddisProvider(SpeechProvider):
             logger.error(
                 "addis_tts_audio_fetch_failed",
                 status=audio_response.status_code,
-                url=audio_url,
             )
             raise RuntimeError(f"Addis TTS audio fetch failed: {audio_response.status_code}")
 

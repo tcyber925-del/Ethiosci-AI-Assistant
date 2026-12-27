@@ -11,7 +11,8 @@ from httpx import ASGITransport, AsyncClient
 
 from src.api import export as export_api
 from src.api import voice as voice_api
-from src.api.auth import get_current_user
+from src.api.auth import get_current_user, get_optional_current_user
+from src.config import settings
 from src.database.models import User, UserRole
 from src.database.session import get_session
 from src.main import app
@@ -31,8 +32,10 @@ def _override_auth():
         )
 
     app.dependency_overrides[get_current_user] = mock_get_current_user
+    app.dependency_overrides[get_optional_current_user] = mock_get_current_user
     yield
     app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(get_optional_current_user, None)
 
 
 @pytest.fixture
@@ -95,6 +98,12 @@ class TestVoiceCatalogEndpoint:
         data = response.json()
         assert data["count"] == 9
         assert all(v["language"] == "om" for v in data["voices"])
+
+    async def test_unsupported_language_returns_400(self):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/voice/voices?language=swahili")
+        assert response.status_code == 400
 
 
 class TestVoiceSynthesizeEndpoint:
@@ -165,6 +174,37 @@ class TestVoiceSynthesizeEndpoint:
         assert calls == [("Akkam", "om-bikila", "om")]
 
 
+    async def test_text_too_long_returns_400(self, fake_speech, monkeypatch):
+        monkeypatch.setattr(settings, "voice_tts_max_chars", 10)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/voice/synthesize", json={"text": "a" * 11, "language": "am"}
+            )
+        assert response.status_code == 400
+        fake_speech.synthesize.assert_not_awaited()
+
+    async def test_mismatched_language_and_voice_returns_400(self, fake_speech):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/voice/synthesize",
+                json={"text": "Akkam", "language": "om", "voice": "am-hamen"},
+            )
+        assert response.status_code == 400
+        fake_speech.synthesize.assert_not_awaited()
+
+    async def test_provider_error_hides_upstream_detail(self, fake_speech):
+        fake_speech.synthesize.side_effect = RuntimeError("upstream body secret")
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/voice/synthesize", json={"text": "ሰላም", "language": "am"}
+            )
+        assert response.status_code == 500
+        assert "upstream body secret" not in response.text
+
+
 class TestVoiceTranscribeEndpoint:
     async def test_transcribes_audio(self, fake_speech):
         transport = ASGITransport(app=app)
@@ -213,6 +253,29 @@ class TestVoiceTranscribeEndpoint:
             )
         assert response.status_code == 200
         assert fake_speech.transcribe.await_args.kwargs["language"] == "om"
+
+
+    async def test_upload_over_api_limit_returns_400(self, fake_speech, monkeypatch):
+        monkeypatch.setattr(settings, "voice_api_max_upload_bytes", 10)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/voice/transcribe",
+                files={"audio": ("sample.wav", b"RIFF" + b"\x00" * 20, "audio/wav")},
+            )
+        assert response.status_code == 400
+        fake_speech.transcribe.assert_not_awaited()
+
+    async def test_mismatched_language_and_voice_returns_400(self, fake_speech):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/voice/transcribe",
+                files={"audio": ("sample.wav", b"RIFF" + b"\x00" * 40, "audio/wav")},
+                data={"language": "am", "voice": "om-bikila"},
+            )
+        assert response.status_code == 400
+        fake_speech.transcribe.assert_not_awaited()
 
 
 class _FakeRealtimeSession:
@@ -320,7 +383,7 @@ class TestVoiceRealtimeWebSocket:
         try:
             with client.websocket_connect("/voice/realtime?token=test-token") as ws:
                 error = ws.receive_json()
-                assert error == {"type": "error", "error": "upstream down"}
+                assert error == {"type": "error", "error": "Realtime service unavailable"}
                 with pytest.raises(WebSocketDisconnect) as exc_info:
                     ws.receive_json()
         finally:
@@ -388,3 +451,78 @@ class TestAudioExport:
         text = fake_speech.synthesize.await_args.args[0]
         assert "Photosynthesis" in text
         assert "Leaf experiment" in text
+
+
+    async def test_audio_export_requires_authentication(
+        self, fake_speech, mock_session_override
+    ):
+        quiz_id = uuid4()
+        mock_session_override.get.return_value = SimpleNamespace(
+            title="Cell Quiz", grade_level=10, topic="Cell Biology"
+        )
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = []
+        mock_session_override.execute.return_value = result
+        saved = app.dependency_overrides.pop(get_optional_current_user, None)
+        try:
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                response = await client.get(f"/export/quiz/{quiz_id}?format=audio&language=am")
+        finally:
+            if saved is not None:
+                app.dependency_overrides[get_optional_current_user] = saved
+        assert response.status_code == 401
+        fake_speech.synthesize.assert_not_awaited()
+
+    async def test_audio_export_rejects_invalid_voice(
+        self, fake_speech, mock_session_override
+    ):
+        quiz_id = uuid4()
+        mock_session_override.get.return_value = SimpleNamespace(
+            title="Cell Quiz", grade_level=10, topic="Cell Biology"
+        )
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = []
+        mock_session_override.execute.return_value = result
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get(
+                f"/export/quiz/{quiz_id}?format=audio&language=am&voice=bogus"
+            )
+        assert response.status_code == 400
+        fake_speech.synthesize.assert_not_awaited()
+
+    async def test_audio_export_rejects_mismatched_language_and_voice(
+        self, fake_speech, mock_session_override
+    ):
+        quiz_id = uuid4()
+        mock_session_override.get.return_value = SimpleNamespace(
+            title="Cell Quiz", grade_level=10, topic="Cell Biology"
+        )
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = []
+        mock_session_override.execute.return_value = result
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get(
+                f"/export/quiz/{quiz_id}?format=audio&language=om&voice=am-hamen"
+            )
+        assert response.status_code == 400
+        fake_speech.synthesize.assert_not_awaited()
+
+    async def test_audio_export_hides_provider_error_detail(
+        self, fake_speech, mock_session_override
+    ):
+        quiz_id = uuid4()
+        mock_session_override.get.return_value = SimpleNamespace(
+            title="Cell Quiz", grade_level=10, topic="Cell Biology"
+        )
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = []
+        mock_session_override.execute.return_value = result
+        fake_speech.synthesize.side_effect = RuntimeError("upstream body secret")
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get(f"/export/quiz/{quiz_id}?format=audio&language=am")
+        assert response.status_code == 500
+        assert "upstream body secret" not in response.text

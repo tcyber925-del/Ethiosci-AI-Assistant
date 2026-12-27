@@ -138,6 +138,17 @@ async def get_current_user(
     return await resolve_user_from_token(token, session)
 
 
+async def get_optional_current_user(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> User | None:
+    """Return the authenticated user when a bearer token is present, else None."""
+    token = _bearer_token(request)
+    if not token:
+        return None
+    return await resolve_user_from_token(token, session)
+
+
 @router.get("/me", response_model=UserInfo)
 async def get_me(current_user: User = Depends(get_current_user)):
     return _user_info(current_user)

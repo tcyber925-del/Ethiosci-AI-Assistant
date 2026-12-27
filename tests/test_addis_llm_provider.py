@@ -177,7 +177,7 @@ class TestStreaming:
             async for _ in provider.chat_stream([{"role": "user", "content": "Hi"}]):
                 pass
 
-        with pytest.raises(RuntimeError, match="bad key"):
+        with pytest.raises(RuntimeError, match="Addis AI stream error"):
             await _consume()
 
     def test_parse_stream_line_variants(self):

@@ -30,12 +30,15 @@ from src.voice.audio import guess_mime_from_bytes
 from src.voice.catalog import (
     VOICE_CATALOG,
     default_voice_for_language,
-    is_valid_voice,
     voice_language,
 )
 from src.voice.providers import AddisProvider
 from src.voice.providers import speech_registry as _speech_registry
-from src.voice.providers.types import normalize_language_code
+from src.voice.validation import (
+    validate_language,
+    validate_language_and_voice,
+    validate_tts_text,
+)
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/voice", tags=["Voice"])
@@ -59,7 +62,10 @@ class VoiceSynthesizeRequest(BaseModel):
 @router.get("/voices")
 async def list_voices(language: Optional[str] = Query(None)):
     """List the 28 Addis Voices 2 voices, optionally filtered by language."""
-    code = normalize_language_code(language) if language else None
+    try:
+        code = validate_language(language)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     voices = [
         {
             "id": voice.id,
@@ -84,29 +90,21 @@ async def voice_synthesize(
     current_user: User = Depends(get_current_user),
 ):
     """Synthesize speech from text via the speech provider fallback chain."""
-    text = request.text.strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="Text is empty")
-
-    language: Optional[str] = None
-    if request.language is not None:
-        language = normalize_language_code(request.language)
-        if language not in ("am", "om", "en"):
-            raise HTTPException(
-                status_code=400,
-                detail="Unsupported language; use am, om, or en",
-            )
-
-    if request.voice is not None and not is_valid_voice(request.voice):
-        raise HTTPException(status_code=400, detail="Unknown voice_id")
+    try:
+        text = validate_tts_text(request.text)
+        language, voice = validate_language_and_voice(request.language, request.voice)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
-        result = await _speech_registry.synthesize(text, language=language, voice=request.voice)
+        result = await _speech_registry.synthesize(text, language=language, voice=voice)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except NotImplementedError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail="Unsupported synthesis language") from exc
     except Exception as exc:
-        logger.error("voice_synthesize_failed", error=str(exc))
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.error("voice_synthesize_failed", error_type=type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Voice synthesis failed") from exc
 
     fmt = (result.format or "mp3").lower()
     media_type = _MEDIA_TYPES.get(fmt, f"audio/{fmt}")
@@ -130,32 +128,24 @@ async def voice_transcribe(
     current_user: User = Depends(get_current_user),
 ):
     """Transcribe an uploaded audio clip via the speech provider chain."""
-    audio_bytes = await audio.read()
+    try:
+        lang, validated_voice = validate_language_and_voice(language, voice)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if lang is None and validated_voice:
+        lang = voice_language(validated_voice)
+
+    max_bytes = settings.voice_api_max_upload_bytes
+    if audio.size is not None and audio.size > max_bytes:
+        raise HTTPException(status_code=400, detail="Audio too large")
+    # Bound the read so oversized uploads are never fully buffered in memory.
+    audio_bytes = await audio.read(max_bytes + 1)
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Audio is empty")
-    if len(audio_bytes) > settings.telegram_voice_max_size:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Audio too large: {len(audio_bytes)} bytes "
-                f"(max {settings.telegram_voice_max_size})"
-            ),
-        )
-
-    if voice is not None and not is_valid_voice(voice):
-        raise HTTPException(status_code=400, detail="Unknown voice_id")
+    if len(audio_bytes) > max_bytes:
+        raise HTTPException(status_code=400, detail="Audio too large")
 
     mime_type = audio.content_type or guess_mime_from_bytes(audio_bytes) or "audio/webm"
-    lang: Optional[str] = None
-    if language is not None:
-        lang = normalize_language_code(language)
-        if lang not in ("am", "om", "en"):
-            raise HTTPException(
-                status_code=400,
-                detail="Unsupported language; use am, om, or en",
-            )
-    elif voice:
-        lang = voice_language(voice)
 
     try:
         result = await _speech_registry.transcribe(
@@ -167,8 +157,8 @@ async def voice_transcribe(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        logger.error("voice_transcribe_failed", error=str(exc))
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.error("voice_transcribe_failed", error_type=type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Voice transcription failed") from exc
 
     return {
         "text": result.text,
@@ -259,7 +249,7 @@ async def _close_realtime_session(session) -> None:
     try:
         await session.close()
     except Exception as exc:
-        logger.warning("voice_realtime_close_failed", error=str(exc))
+        logger.warning("voice_realtime_close_failed", error_type=type(exc).__name__)
 
 
 async def _bridge_client_to_realtime(websocket: WebSocket, session) -> None:
@@ -313,8 +303,8 @@ async def voice_realtime(websocket: WebSocket):
         await _safe_ws_close(websocket, code=4401, reason=exc.code[:120])
         return
     except Exception as exc:
-        logger.warning("voice_realtime_auth_failed", error=str(exc))
-        await _safe_ws_send_json(websocket, {"type": "error", "error": str(exc)})
+        logger.warning("voice_realtime_auth_failed", error_type=type(exc).__name__)
+        await _safe_ws_send_json(websocket, {"type": "error", "error": "Authentication failed"})
         await _safe_ws_close(websocket, code=4401, reason="authentication failed")
         return
 
@@ -325,8 +315,10 @@ async def voice_realtime(websocket: WebSocket):
         await session.wait_ready(timeout=_REALTIME_READY_TIMEOUT)
         await websocket.send_json({"type": "ready", "model": getattr(session, "model", None)})
     except Exception as exc:
-        logger.warning("voice_realtime_connect_failed", error=str(exc))
-        await _safe_ws_send_json(websocket, {"type": "error", "error": str(exc)})
+        logger.warning("voice_realtime_connect_failed", error_type=type(exc).__name__)
+        await _safe_ws_send_json(
+            websocket, {"type": "error", "error": "Realtime service unavailable"}
+        )
         await _safe_ws_close(websocket, code=1011, reason="realtime unavailable")
         await _close_realtime_session(session)
         return
@@ -347,8 +339,10 @@ async def voice_realtime(websocket: WebSocket):
             exc = task.exception()
             if exc is None or isinstance(exc, WebSocketDisconnect):
                 continue
-            logger.warning("voice_realtime_bridge_error", error=str(exc))
-            await _safe_ws_send_json(websocket, {"type": "error", "error": str(exc)})
+            logger.warning("voice_realtime_bridge_error", error_type=type(exc).__name__)
+            await _safe_ws_send_json(
+                websocket, {"type": "error", "error": "Realtime service error"}
+            )
             await _safe_ws_close(websocket, code=1011, reason="realtime error")
     finally:
         for task in (client_task, provider_task):

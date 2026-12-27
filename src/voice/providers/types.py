@@ -128,6 +128,23 @@ _OROMO_WORDS = frozenset(
 )
 
 _OROMO_SUFFIXES = ("oota", "ootaa", "dha", "tti", "achuu", "uu")
+_DOUBLED_VOWEL_RE = re.compile(r"(aa|ee|ii|oo|uu)")
+
+
+def _is_oromo_specific_word(word: str) -> bool:
+    """Distinctive Afaan Oromo orthography unlikely in English science text.
+
+    English has doubled vowels too ("good", "blood", "food") and starts
+    questions with "qu", so doubled vowels and any q-word are not enough on
+    their own.
+    """
+    if "dh" in word:
+        return True
+    if word.endswith(_OROMO_SUFFIXES):
+        return True
+    if word.startswith("q") and len(word) >= 3 and not word.startswith("qu"):
+        return True
+    return False
 
 
 def _looks_like_oromo(text: str) -> bool:
@@ -138,25 +155,15 @@ def _looks_like_oromo(text: str) -> bool:
     hits = [word for word in words if word in _OROMO_WORDS]
     if any(len(word) >= 5 for word in hits) or len(hits) >= 2:
         return True
-    # Orthographic fallback: Afaan Oromo commonly uses doubled vowels and
-    # suffixes such as -oota/-dha/-tti. Require two independent signals so
-    # short English phrases such as "good book" are not mislabelled.
-    orthographic = [
-        word
-        for word in words
-        if len(word) >= 4
-        and (
-            bool(re.search(r"(aa|ee|ii|oo|uu)", word))
-            or word.endswith(_OROMO_SUFFIXES)
-            or "dh" in word
-        )
+    specific = [word for word in words if _is_oromo_specific_word(word)]
+    if not specific:
+        return False
+    # Orthographic fallback: require Oromo-specific orthography plus at least
+    # one more signal (doubled vowel or another specific word).
+    doubled = [
+        word for word in words if len(word) >= 4 and _DOUBLED_VOWEL_RE.search(word)
     ]
-    distinctive = sum(
-        1
-        for word in words
-        if "dh" in word or word.endswith(_OROMO_SUFFIXES) or word.startswith("q")
-    )
-    return len(orthographic) >= 2 and distinctive >= 1
+    return len(specific) >= 2 or (len(specific) >= 1 and len(doubled) >= 1)
 
 # TTS output is supported in Amharic, Afaan Oromo (Addis Voices 2) and
 # English (fallback providers). Anything else must be clamped before

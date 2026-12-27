@@ -3,7 +3,7 @@ import os
 import httpx
 import structlog
 
-from src.config import settings
+from src.config import get_addis_api_key, settings
 from src.retrieval.bm25 import DEFAULT_INDEX_PATH
 from src.retrieval.reranker import log_reranker_backend
 
@@ -37,10 +37,10 @@ async def run_startup_checks() -> list[str]:
     if not settings.azure_speech_key or not settings.azure_speech_region:
         logger.info("voice_azure_unavailable", reason="Azure speech key/region not set")
 
-    if settings.addis_api_key:
+    if get_addis_api_key():
         logger.info("voice_addis_available")
     else:
-        logger.info("voice_addis_unavailable", reason="ADDIS_API_KEY not set")
+        logger.info("voice_addis_unavailable", reason="ADDIS_AI_API_KEY / ADDIS_API_KEY not set")
 
     if settings.gemini_api_key:
         logger.info("voice_gemini_tts_available")

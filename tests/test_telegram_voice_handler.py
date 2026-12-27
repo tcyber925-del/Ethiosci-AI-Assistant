@@ -159,7 +159,7 @@ class TestStreamVoiceTurn:
         monkeypatch.setattr(voice_handler._conversation_service, "voice_turn_stream", fake_stream)
 
         processing = SimpleNamespace(edit_text=AsyncMock())
-        text, audio, session_id = await voice_handler._stream_voice_turn("req", None, processing)
+        text, audio, session_id, _audio_format = await voice_handler._stream_voice_turn("req", None, processing)
         assert text == "DNA is a molecule."
         assert audio == audio_bytes
         assert session_id == "sess-1"
@@ -174,7 +174,7 @@ class TestStreamVoiceTurn:
         monkeypatch.setattr(voice_handler._conversation_service, "voice_turn_stream", fake_stream)
 
         processing = SimpleNamespace(edit_text=AsyncMock())
-        text, audio, session_id = await voice_handler._stream_voice_turn("req", None, processing)
+        text, audio, session_id, _audio_format = await voice_handler._stream_voice_turn("req", None, processing)
         assert text == "Answer"
         assert audio == b""
         assert session_id == ""

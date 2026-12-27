@@ -184,7 +184,14 @@ class AddisRealtimeSession:
     async def connect(self):
         if websockets is None:
             raise RuntimeError("websockets package is required for Addis realtime audio")
-        self._ws = await websockets.connect(build_realtime_url(self._api_key, self._url))
+        try:
+            self._ws = await websockets.connect(build_realtime_url(self._api_key, self._url))
+        except Exception as exc:
+            # Connection exceptions can include the full URL (with apiKey).
+            logger.warning(
+                "addis_realtime_connect_failed", error_type=type(exc).__name__
+            )
+            raise RuntimeError("Addis realtime connection unavailable") from None
         return self
 
     async def wait_ready(self, timeout: float = 10.0) -> RealtimeEvent:
@@ -197,7 +204,8 @@ class AddisRealtimeSession:
                 raw = await self._ws.recv()
                 event = decode_realtime_event(raw)
                 if event.error:
-                    raise RuntimeError(f"Addis realtime error: {event.error}")
+                    logger.warning("addis_realtime_upstream_error")
+                    raise RuntimeError("Addis realtime error")
                 if event.setup_complete:
                     return event
 
@@ -213,7 +221,8 @@ class AddisRealtimeSession:
             raise RuntimeError("Realtime session is not connected")
         event = decode_realtime_event(await self._ws.recv())
         if event.error:
-            raise RuntimeError(f"Addis realtime error: {event.error}")
+            logger.warning("addis_realtime_upstream_error")
+            raise RuntimeError("Addis realtime error")
         return event
 
     async def receive_audio(self, max_events: int = 200) -> AsyncGenerator[RealtimeEvent, None]:

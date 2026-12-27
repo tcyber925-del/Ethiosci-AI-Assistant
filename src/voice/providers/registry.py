@@ -11,7 +11,7 @@ from src.observability.voice_metrics import (
     record_stt_request,
     record_tts_request,
 )
-from src.voice.catalog import voice_language
+from src.voice.catalog import is_valid_voice, voice_language
 
 from .addis import AddisProvider
 from .azure import AzureSTTProvider
@@ -114,16 +114,27 @@ class SpeechProviderRegistry:
                 record_stt_request(name, language or "unknown", "ok")
                 return result
             except NotImplementedError as e:
-                logger.debug("provider_stt_unsupported", provider=name, error=str(e))
+                logger.debug("provider_stt_unsupported", provider=name)
                 last_error = e
+            except ValueError as e:
+                logger.info(
+                    "provider_stt_invalid_input",
+                    provider=name,
+                    error_type=type(e).__name__,
+                )
+                raise
             except Exception as e:
                 breaker.record_failure()
                 record_stt_request(name, language or "unknown", "error")
                 record_provider_error(name, "stt")
-                logger.warning("provider_failed", provider=name, error=str(e))
+                logger.warning(
+                    "provider_failed", provider=name, error_type=type(e).__name__
+                )
                 last_error = e
 
-        raise RuntimeError(f"All STT providers failed. Last error: {last_error}") from last_error
+        if isinstance(last_error, NotImplementedError):
+            raise last_error
+        raise RuntimeError("All STT providers failed") from last_error
 
     async def synthesize(
         self,
@@ -133,10 +144,20 @@ class SpeechProviderRegistry:
     ) -> SynthesisResult:
         ordered = self._tts_fallback_chain.copy()
 
+        # Reject unknown voices and mismatched language/voice pairs before any
+        # provider is called. These are client-input errors, not provider
+        # outages, so they must never touch the shared circuit breaker.
+        if voice is not None and not is_valid_voice(voice):
+            raise ValueError("Unknown voice_id")
+        explicit_language = normalize_language_code(language)
+        if voice is not None and explicit_language in ("am", "om", "en"):
+            selected_voice_language = voice_language(voice)
+            if selected_voice_language and selected_voice_language != explicit_language:
+                raise ValueError("Selected voice does not match language")
+
         # Explicit am/om/en wins; otherwise infer from the selected Addis
         # voice before falling back to text-script sniffing. Unsupported /
         # None codes are still clamped so providers never receive them.
-        explicit_language = normalize_language_code(language)
         if explicit_language in ("am", "om", "en"):
             tts_language = explicit_language
         else:
@@ -170,16 +191,27 @@ class SpeechProviderRegistry:
                 record_tts_request(name, "ok")
                 return result
             except NotImplementedError as e:
-                logger.debug("provider_tts_unsupported", provider=name, error=str(e))
+                logger.debug("provider_tts_unsupported", provider=name)
                 last_error = e
+            except ValueError as e:
+                logger.info(
+                    "provider_tts_invalid_input",
+                    provider=name,
+                    error_type=type(e).__name__,
+                )
+                raise
             except Exception as e:
                 breaker.record_failure()
                 record_tts_request(name, "error")
                 record_provider_error(name, "tts")
-                logger.warning("provider_tts_failed", provider=name, error=str(e))
+                logger.warning(
+                    "provider_tts_failed", provider=name, error_type=type(e).__name__
+                )
                 last_error = e
 
-        raise RuntimeError(f"All TTS providers failed. Last error: {last_error}") from last_error
+        if isinstance(last_error, NotImplementedError):
+            raise last_error
+        raise RuntimeError("All TTS providers failed") from last_error
 
     def get_providers_info(self) -> list[SpeechProviderInfo]:
         infos: list[SpeechProviderInfo] = []

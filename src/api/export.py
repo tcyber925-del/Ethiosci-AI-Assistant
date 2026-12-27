@@ -7,11 +7,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
-from src.database.models import LessonPlan, Question, Quiz
+from src.api.auth import get_optional_current_user
+from src.database.models import LessonPlan, Question, Quiz, User
 from src.database.session import get_session
 from src.export.docx_exporter import export_lesson_plan_to_docx, export_quiz_to_docx
 from src.export.pdf_exporter import export_lesson_plan_to_pdf, export_quiz_to_pdf
 from src.voice.providers import speech_registry as _speech_registry
+from src.voice.validation import validate_language_and_voice, validate_tts_text
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/export", tags=["Export"])
@@ -82,6 +84,8 @@ async def _audio_export_response(
     voice: Optional[str],
     filename_stem: str,
 ) -> Response:
+    language, voice = validate_language_and_voice(language, voice)
+    text = validate_tts_text(text)
     result = await _speech_registry.synthesize(text, language=language, voice=voice)
     fmt = (result.format or "mp3").lower()
     media_type = _AUDIO_MEDIA_TYPES.get(fmt, f"audio/{fmt}")
@@ -100,8 +104,17 @@ async def export_quiz(
     language: Optional[str] = Query(None),
     voice: Optional[str] = Query(None),
     session: AsyncSession = Depends(get_session),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     from uuid import UUID
+
+    if format == "audio":
+        if current_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required for audio export")
+        try:
+            validate_language_and_voice(language, voice)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
         item_uuid = UUID(quiz_id)
@@ -158,9 +171,13 @@ async def export_quiz(
         )
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=422, detail="Unsupported export language") from exc
     except Exception as e:
-        logger.error("quiz_export_error", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("quiz_export_error", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Export failed") from e
 
 
 @router.get("/lesson-plan/{lesson_id}")
@@ -170,8 +187,17 @@ async def export_lesson_plan(
     language: Optional[str] = Query(None),
     voice: Optional[str] = Query(None),
     session: AsyncSession = Depends(get_session),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     from uuid import UUID
+
+    if format == "audio":
+        if current_user is None:
+            raise HTTPException(status_code=401, detail="Authentication required for audio export")
+        try:
+            validate_language_and_voice(language, voice)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
         item_uuid = UUID(lesson_id)
@@ -221,6 +247,10 @@ async def export_lesson_plan(
         )
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except NotImplementedError as exc:
+        raise HTTPException(status_code=422, detail="Unsupported export language") from exc
     except Exception as e:
-        logger.error("lesson_plan_export_error", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("lesson_plan_export_error", error_type=type(e).__name__)
+        raise HTTPException(status_code=500, detail="Export failed") from e

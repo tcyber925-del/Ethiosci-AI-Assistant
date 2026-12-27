@@ -57,6 +57,8 @@ class DiagnosticAgent(BaseAgent):
     ) -> dict:
         if language == "am":
             lang_instruction = "Generate all content in Amharic (አማርክ)."
+        elif language == "om":
+            lang_instruction = "Generate all content in Afaan Oromo."
         elif language == "both":
             lang_instruction = "Generate content in English with key terms also in Amharic."
         else:
