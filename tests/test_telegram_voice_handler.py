@@ -7,8 +7,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.core.audio_storage.service import AudioStorageService
+from src.schemas.streaming import TokenChunk
 from src.telegram import quiz_voice, voice_handler
-from src.voice.providers.types import normalize_language_code
+from src.voice.providers.types import SynthesisResult, normalize_language_code
 
 
 class TestNormalizeLanguageCode:
@@ -284,6 +285,94 @@ class TestHandleVoiceMessage:
         assert captured["language"] == "am"
         save_call = voice_handler._audio_storage.save.await_args
         assert save_call.kwargs["language"] == "am"
+
+    @pytest.mark.asyncio
+    async def test_selected_oromo_voice_roundtrips_through_conversation_service(self, monkeypatch):
+        import src.core.conversation.service as conv_service_module
+
+        oromo_answer = "Deebii"
+        graph_result = SimpleNamespace(
+            answer=oromo_answer,
+            model_used="test-model",
+            confidence=0.9,
+            sources=[],
+            status="approved",
+            requires_teacher_review=False,
+            session_id="s-om",
+            socratic_mode=False,
+            socratic_stage="",
+            socratic_focus="",
+            socratic_understanding="",
+            socratic_next_question="",
+            hint_level=0,
+            reveal_answer=False,
+            misconception_detected=False,
+            misconception_correction="",
+        )
+
+        async def fake_run_graph(*args, **kwargs):
+            kwargs["token_queue"].put_nowait(TokenChunk(delta=oromo_answer, node="tutor"))
+            kwargs["token_queue"].put_nowait(None)
+            return graph_result
+
+        monkeypatch.setattr(conv_service_module, "run_graph", fake_run_graph)
+        monkeypatch.setattr(
+            conv_service_module._speech_registry,
+            "synthesize",
+            AsyncMock(return_value=SynthesisResult(audio_bytes=b"mp3", format="mp3")),
+        )
+        monkeypatch.setattr(
+            voice_handler._conversation_service,
+            "_persist_history",
+            AsyncMock(return_value={}),
+        )
+        monkeypatch.setattr(voice_handler, "_download_voice", AsyncMock(return_value=b"audio"))
+        monkeypatch.setattr(voice_handler, "_resolve_db_user", AsyncMock(return_value=None))
+        monkeypatch.setattr(
+            voice_handler._registry,
+            "transcribe",
+            AsyncMock(
+                return_value=SimpleNamespace(text="Akkam, akkam jirta?", language="om")
+            ),
+        )
+        monkeypatch.setattr(voice_handler._audio_storage, "save", AsyncMock())
+        monkeypatch.setattr(voice_handler, "_reply_text", AsyncMock())
+        monkeypatch.setattr(voice_handler, "_reply_audio", AsyncMock())
+
+        mock_session = AsyncMock()
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=None)
+        monkeypatch.setattr(
+            voice_handler,
+            "async_session_factory",
+            MagicMock(return_value=MagicMock(return_value=mock_session)),
+        )
+
+        processing = SimpleNamespace(edit_text=AsyncMock())
+        message = SimpleNamespace(
+            voice=SimpleNamespace(),
+            reply_text=AsyncMock(return_value=processing),
+            reply_voice=AsyncMock(),
+        )
+        update = SimpleNamespace(
+            effective_message=message, effective_user=SimpleNamespace(id=12345)
+        )
+        context = SimpleNamespace(
+            user_data={"language": "en", "voice_id": "om-bikila"}
+        )
+
+        await voice_handler.handle_voice_message(update, context)
+
+        assert voice_handler._registry.transcribe.await_args.kwargs["language"] == "om"
+        assert voice_handler._audio_storage.save.await_args.kwargs["language"] == "om"
+        conv_service_module._speech_registry.synthesize.assert_awaited_once()
+        assert (
+            conv_service_module._speech_registry.synthesize.await_args.kwargs["language"] == "om"
+        )
+        voice_handler._reply_text.assert_awaited_once()
+        assert oromo_answer in voice_handler._reply_text.await_args.args[1]
+        voice_handler._reply_audio.assert_awaited_once()
+        assert context.user_data[voice_handler.VOICE_SESSION_KEY] == "s-om"
 
     @pytest.mark.asyncio
     async def test_error_path_edits_processing_message(self, monkeypatch):

@@ -4,7 +4,7 @@ from typing import Dict, Optional
 
 # Whisper returns full language names (e.g. "english", "amharic") and
 # Azure returns locale tags (e.g. "en-US", "am-ET"). Map both to the
-# 2-letter codes used across the pipeline (LanguageEnum: en/am/both).
+# 2-letter codes used across the pipeline (LanguageEnum: en/am/om/both).
 _WHISPER_LANGUAGE_NAMES: dict[str, str] = {
     "english": "en",
     "amharic": "am",

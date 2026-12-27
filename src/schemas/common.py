@@ -15,10 +15,14 @@ class Message(SchemaModel):
 class LanguageEnum(str, enum.Enum):
     EN = "en"
     AM = "am"
+    OM = "om"
     BOTH = "both"
 
     def is_amharic(self) -> bool:
         return self == self.AM
+
+    def is_oromo(self) -> bool:
+        return self == self.OM
 
     def is_bilingual(self) -> bool:
         return self == self.BOTH

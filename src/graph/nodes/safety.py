@@ -117,10 +117,17 @@ class SafetyNode:
 
     async def __call__(self, state: AgentState) -> AgentState:
         grade_context = f" (Grade {state.grade_level})" if state.grade_level else ""
-        lang_names = {"en": "English", "am": "አማርኛ", "both": "English/አማርኛ"}
+        lang_names = {
+            "en": "English",
+            "am": "አማርኛ",
+            "om": "Afaan Oromo",
+            "both": "English/አማርኛ",
+        }
         lang_name = lang_names.get(state.language, "English")
 
-        prompt_template = SAFETY_PROMPT_EN if state.language == "en" else SAFETY_PROMPT_AM
+        prompt_template = (
+            SAFETY_PROMPT_EN if state.language in ("en", "om") else SAFETY_PROMPT_AM
+        )
         safety_prompt = prompt_template.format(language=lang_name)
 
         messages = [

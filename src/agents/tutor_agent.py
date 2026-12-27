@@ -168,6 +168,12 @@ class TutorAgent(BaseAgent):
                 "Never mix English unless quoting a technical term or scientific name. "
                 "Always provide the Amharic equivalent of key terms."
             )
+        elif language == "om":
+            lang_context = (
+                "Respond entirely in Afaan Oromo. "
+                "Use Afaan Oromo science terminology. "
+                "Never mix English unless quoting a technical term or scientific name."
+            )
         elif language == "both":
             lang_context = (
                 "Answer in English with Amharic explanation. "
