@@ -75,8 +75,17 @@ class Settings(BaseSettings):
     azure_speech_region: str = ""
     addis_api_key: str = ""
     addis_base_url: str = "https://api.addisassistant.com"
+    # Canonical ADDIS_AI_* aliases (issue #102). The legacy ADDIS_* keys are
+    # still honored so existing deployments/tests keep working.
+    addis_ai_api_key: str = ""
+    addis_ai_base_url: Optional[str] = None
+    addis_ai_chat_model: str = "Addis-፩-አሌፍ"
+    addis_ai_target_language: str = "am"  # "am" (Amharic) or "om" (Afaan Oromo)
+    addis_ai_realtime_url: str = "wss://relay.addisassistant.com/ws"
+    addis_ai_realtime_model: str = "አሌፍ-1.2-realtime-audio"
     addis_stt_language: Optional[str] = None  # None = auto-detect (am/om/en)
     addis_tts_voice_am: str = "am-hamen"
+    addis_tts_voice_om: str = "om-bikila"
     addis_tts_output_format: str = "mp3_44100"  # mp3_44100 | wav_44100 | pcm_16000
     whisper_model: str = "base"
 
@@ -161,6 +170,10 @@ class Settings(BaseSettings):
     langsmith_workspace_id: Optional[str] = None  # org-scoped API keys
 
     telegram_voice_max_size: int = 20_971_520  # 20 MB (Telegram voice file limit)
+    # API voice endpoints have provider-specific limits (Addis STT is 10 MB)
+    # and a cap on paid TTS input length consistent with Telegram MAX_TTS_LENGTH.
+    voice_api_max_upload_bytes: int = 10_485_760
+    voice_tts_max_chars: int = 2000
     audio_storage_path: str = "./data/audio_recordings"
     audio_retention_days: int = 90
 
@@ -175,3 +188,15 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def get_addis_api_key() -> str:
+    """Resolve the Addis AI API key across legacy and canonical env names."""
+    return settings.addis_ai_api_key or settings.addis_api_key or ""
+
+
+def get_addis_base_url() -> str:
+    """Resolve the Addis AI REST base URL."""
+    return (
+        settings.addis_ai_base_url or settings.addis_base_url or "https://api.addisassistant.com"
+    ).rstrip("/")

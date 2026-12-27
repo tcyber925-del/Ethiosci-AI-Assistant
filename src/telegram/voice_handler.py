@@ -13,6 +13,7 @@ from src.core.audio_storage import AudioStorageService
 from src.core.conversation.service import ConversationService as _ConversationService
 from src.database.models import User
 from src.database.session import async_session_factory
+from src.voice.catalog import voice_language
 from src.voice.gateways import TelegramVoiceAdapter
 from src.voice.gateways.telegram import VOICE_SESSION_KEY
 from src.voice.providers import SpeechProviderRegistry
@@ -25,6 +26,12 @@ _conversation_service = _ConversationService()
 _audio_storage = AudioStorageService()
 
 MAX_TTS_LENGTH = 2000
+_AUDIO_MIME_TYPES = {
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "ogg": "audio/ogg",
+    "pcm": "audio/pcm",
+}
 MAX_TEXT_REPLY = 4096
 EDIT_THROTTLE_CHARS = 120
 EDIT_MIN_CHARS = 120
@@ -65,7 +72,7 @@ async def handle_voice_message(update: Update, context: ContextTypes.DEFAULT_TYP
             adapter = TelegramVoiceAdapter(context, effective_language)
             conv_request = adapter.build_request((audio_bytes, transcript.text))
 
-            reply_text, audio_out, session_id = await _stream_voice_turn(
+            reply_text, audio_out, session_id, audio_format = await _stream_voice_turn(
                 conv_request, db, processing_msg
             )
 
@@ -75,7 +82,13 @@ async def handle_voice_message(update: Update, context: ContextTypes.DEFAULT_TYP
         if reply_text:
             await _reply_text(message, reply_text, processing_msg)
         if audio_out:
-            await _reply_audio(message, audio_out, reply_text, effective_language)
+            await _reply_audio(
+                message,
+                audio_out,
+                reply_text,
+                effective_language,
+                audio_format=audio_format,
+            )
     except Exception as e:
         logger.error("voice_handler_error", error=str(e), exc_info=True)
         await processing_msg.edit_text(
@@ -88,16 +101,18 @@ async def _stream_voice_turn(
     conv_request,
     db,
     processing_msg,
-) -> tuple[str, bytes, str]:
+) -> tuple[str, bytes, str, str]:
     """Consume the streaming voice pipeline (STT → tokens → TTS audio).
 
     Mirrors the web app's voice-turn SSE flow: accumulates answer text and
     reassembles base64 audio chunks, throttling live edits to the
-    "Processing..." message. Returns (answer_text, audio_bytes, session_id).
+    "Processing..." message. Returns (answer_text, audio_bytes, session_id,
+    audio_format).
     """
     text_parts: list[str] = []
     audio_chunks: list[bytes] = []
     session_id = ""
+    audio_format = "mp3"
     last_edit_at = 0.0
     last_edit_len = 0
 
@@ -111,6 +126,10 @@ async def _stream_voice_turn(
 
         if chunk.get("error"):
             raise RuntimeError(chunk["error"])
+
+        chunk_meta = chunk.get("metadata") or {}
+        if chunk_meta.get("audio_format"):
+            audio_format = str(chunk["metadata"]["audio_format"]).lower()
 
         if chunk.get("audio_b64"):
             try:
@@ -147,7 +166,7 @@ async def _stream_voice_turn(
         if chunk.get("done"):
             break
 
-    return "".join(text_parts).strip(), b"".join(audio_chunks), session_id
+    return "".join(text_parts).strip(), b"".join(audio_chunks), session_id, audio_format
 
 
 async def _download_voice(message) -> bytes:
@@ -169,6 +188,11 @@ async def _resolve_db_user(telegram_id: int):
 
 
 async def _resolve_language(telegram_id: int, context) -> str:
+    # The selected voice implies the spoken language (am/om), including
+    # Afaan Oromo, which the session language setting alone cannot express.
+    selected_voice_language = voice_language((context.user_data or {}).get("voice_id"))
+    if selected_voice_language:
+        return selected_voice_language
     session_lang = context.user_data.get("language")
     if session_lang:
         return "" if session_lang == "both" else session_lang
@@ -186,10 +210,17 @@ async def _reply_text(message, response: str, processing_msg) -> None:
         await processing_msg.edit_text(response)
 
 
-async def _reply_audio(message, audio_bytes: bytes, text: str, language: str) -> None:
+async def _reply_audio(
+    message,
+    audio_bytes: bytes,
+    text: str,
+    language: str,
+    audio_format: str = "mp3",
+) -> None:
     try:
+        fmt = (audio_format or "mp3").lower()
         audio = io.BytesIO(audio_bytes)
-        audio.name = "reply.mp3"
+        audio.name = f"reply.{fmt}"
         await message.reply_voice(voice=audio)
 
         async with async_session_factory()() as db:
@@ -198,7 +229,7 @@ async def _reply_audio(message, audio_bytes: bytes, text: str, language: str) ->
                 transcript=text[:MAX_TTS_LENGTH],
                 session=db,
                 language=language,
-                mime_type="audio/mp3",
+                mime_type=_AUDIO_MIME_TYPES.get(fmt, f"audio/{fmt}"),
                 direction="assistant",
             )
     except Exception as e:

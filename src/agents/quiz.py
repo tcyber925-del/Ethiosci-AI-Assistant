@@ -64,6 +64,8 @@ class QuizAgent(BaseAgent):
         types_str = ", ".join(types or ["multiple_choice", "true_false"])
         if language == "am":
             lang_instruction = "Generate all content in Amharic (አማርኛ). Questions, options, correct answer, and explanations must all be in Amharic."
+        elif language == "om":
+            lang_instruction = "Generate all content in Afaan Oromo. Questions, options, correct answer, and explanations must all be in Afaan Oromo."
         elif language == "both":
             lang_instruction = "Generate questions in English with Amharic answer explanations. Key terms in both languages."
         else:

@@ -286,8 +286,10 @@ async def test_provider_manager_reports_every_provider_error():
         await manager.route([{"role": "user", "content": "hi"}])
 
     message = str(excinfo.value)
-    assert "openrouter: openrouter down" in message
-    assert "ollama: ollama down" in message
+    # Provider exception details are sanitized (they may contain secrets/PII),
+    # but every failed provider is still named with its error type.
+    assert "openrouter: ConnectionError" in message
+    assert "ollama: ConnectionError" in message
 
 
 @pytest.mark.asyncio

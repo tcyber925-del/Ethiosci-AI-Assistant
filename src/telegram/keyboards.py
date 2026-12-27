@@ -1,6 +1,31 @@
 from src.schemas.conversation import SOCRATIC_FIRST_DEFAULT
 from src.telegram.i18n import t
+from src.voice.catalog import VOICE_CATALOG
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+
+def voice_menu_keyboard(
+    language: str = "en",
+    current_voice: str | None = None,
+    voice_quiz_mode: bool = False,
+) -> InlineKeyboardMarkup:
+    """Inline keyboard listing all 28 Addis Voices 2 voices."""
+    buttons: list[list[InlineKeyboardButton]] = []
+    for voice in VOICE_CATALOG:
+        prefix = "✅ " if current_voice == voice.id else "🎙️ "
+        label = f"{prefix}{voice.name} · {voice.language_label} · {voice.gender}"
+        buttons.append(
+            [
+                InlineKeyboardButton(
+                    label,
+                    callback_data=f"voice_select:{voice.id}",
+                )
+            ]
+        )
+    quiz_label = t("voice.quiz_on", language) if voice_quiz_mode else t("voice.quiz_off", language)
+    buttons.append([InlineKeyboardButton(quiz_label, callback_data="voice_quiz_toggle")])
+    buttons.append([InlineKeyboardButton(t("back", language), callback_data="menu")])
+    return InlineKeyboardMarkup(buttons)
 
 
 def lesson_features_keyboard(features: dict | None = None, language: str = "en"):
@@ -52,6 +77,7 @@ def main_menu_keyboard(socratic_enabled: bool = SOCRATIC_FIRST_DEFAULT, language
         [InlineKeyboardButton(t("my_progress", language), callback_data="progress")],
         [InlineKeyboardButton(socratic_label, callback_data="socratic_toggle")],
         [InlineKeyboardButton(t("language_btn", language), callback_data="language")],
+        [InlineKeyboardButton(t("voice_btn", language), callback_data="voice_menu")],
         [InlineKeyboardButton(t("teacher_tools", language), callback_data="teacher_tools")],
         [InlineKeyboardButton(t("help_btn", language), callback_data="help")],
     ]
@@ -121,9 +147,7 @@ def subject_keyboard(callback_prefix: str = "subject", language: str = "en"):
         label = t(label_key, language)
         if code != "biology":
             label = f"{label}{t('subject.coming_soon_tag', language)}"
-        buttons.append(
-            [InlineKeyboardButton(label, callback_data=f"{callback_prefix}_{code}")]
-        )
+        buttons.append([InlineKeyboardButton(label, callback_data=f"{callback_prefix}_{code}")])
     buttons.append([InlineKeyboardButton(t("back", language), callback_data="menu")])
     return InlineKeyboardMarkup(buttons)
 
@@ -200,9 +224,7 @@ def provider_models_keyboard(
     return buttons
 
 
-def socratic_toggle_keyboard(
-    socratic_enabled: bool = SOCRATIC_FIRST_DEFAULT, language: str = "en"
-):
+def socratic_toggle_keyboard(socratic_enabled: bool = SOCRATIC_FIRST_DEFAULT, language: str = "en"):
     label = "🧠 Turn OFF" if socratic_enabled else "🧠 Turn ON"
     data = "socratic_off" if socratic_enabled else "socratic_on"
     buttons = [

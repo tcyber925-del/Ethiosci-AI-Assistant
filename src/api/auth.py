@@ -115,14 +115,8 @@ async def _resolve_user(clerk_id: str, claims: dict, session: AsyncSession) -> U
     return user
 
 
-async def get_current_user(
-    request: Request,
-    session: AsyncSession = Depends(get_session),
-) -> User:
-    token = _bearer_token(request)
-    if not token:
-        raise AuthError("missing_token", "Authentication required")
-
+async def resolve_user_from_token(token: str, session: AsyncSession) -> User:
+    """Verify a bearer/Clerk token and resolve the active local user."""
     claims = await verify_clerk_token(token)
     clerk_id = claims.get("sub")
     if not clerk_id:
@@ -132,6 +126,27 @@ async def get_current_user(
     if not user.is_active:
         raise AuthError("user_inactive", "User not found or inactive")
     return user
+
+
+async def get_current_user(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    token = _bearer_token(request)
+    if not token:
+        raise AuthError("missing_token", "Authentication required")
+    return await resolve_user_from_token(token, session)
+
+
+async def get_optional_current_user(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> User | None:
+    """Return the authenticated user when a bearer token is present, else None."""
+    token = _bearer_token(request)
+    if not token:
+        return None
+    return await resolve_user_from_token(token, session)
 
 
 @router.get("/me", response_model=UserInfo)

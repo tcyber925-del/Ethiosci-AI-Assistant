@@ -21,7 +21,7 @@ Focus on:
 Keep reports positive and constructive. Offer suggestions for how parents can help.
 If performance is low (below 60%), include a gentle warning and specific recommendations.
 
-For Amharic requests, provide the full summary in Amharic.
+For Amharic requests, provide the full summary in Amharic. For Afaan Oromo requests, provide the full summary in Afaan Oromo.
 """
 
 
@@ -56,6 +56,10 @@ class ParentSummaryAgent(BaseAgent):
         if language == "am":
             lang_instruction = (
                 "Write the summary in Amharic (አማርኛ) only. Use polite, encouraging tone."
+            )
+        elif language == "om":
+            lang_instruction = (
+                "Write the summary in Afaan Oromo only. Use a polite, encouraging tone."
             )
         elif language == "both":
             lang_instruction = "Write the summary in English. Include key points also in Amharic."

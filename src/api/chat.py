@@ -24,6 +24,11 @@ from src.voice.audio import guess_mime_from_bytes, validate_audio_size
 from src.voice.gateways import WebVoiceAdapter
 from src.voice.providers import speech_registry as _speech_registry
 from src.voice.streaming import AudioChunk, VoiceStreamManager
+from src.voice.validation import (
+    validate_language,
+    validate_language_and_voice,
+    validate_tts_text,
+)
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/chat", tags=["Chat"])
@@ -57,11 +62,16 @@ async def chat_voice(
     model: Optional[str] = Form(None),
     socratic_mode: Optional[bool] = Form(None),
     stream: bool = Form(False),
+    voice: Optional[str] = Form(None),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
     x_workspace_id: Optional[str] = Header(default=None),
 ):
     workspace_id = await resolve_workspace_access(x_workspace_id, current_user, session)
+    try:
+        language, voice = validate_language_and_voice(language, voice)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     audio_bytes = await audio.read()
     err = validate_audio_size(audio_bytes)
     if err:
@@ -87,6 +97,7 @@ async def chat_voice(
             "model": model or "",
             "socratic_mode": socratic_mode,
             "workspace_id": workspace_id or "",
+            "voice_id": voice,
         },
     )
 
@@ -123,6 +134,10 @@ async def chat_voice_chunk(
     topic: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
 ):
+    try:
+        language = validate_language(language) or "am"
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     audio_bytes = await audio.read()
     if len(audio_bytes) == 0:
         raise HTTPException(status_code=400, detail="Empty audio chunk")
@@ -185,11 +200,16 @@ async def chat_voice_turn(
     language: Optional[str] = Form(None),
     model: Optional[str] = Form(None),
     socratic_mode: Optional[bool] = Form(None),
+    voice: Optional[str] = Form(None),
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
     if not settings.voice_turn_enabled:
         raise HTTPException(status_code=404, detail="Voice turn endpoint is disabled")
+    try:
+        language, voice = validate_language_and_voice(language, voice)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     audio_bytes = await audio.read()
     err = validate_audio_size(audio_bytes)
     if err:
@@ -203,6 +223,10 @@ async def chat_voice_turn(
         raise HTTPException(status_code=400, detail="Speech recognition returned empty transcript")
 
     effective_language = language or result.language or "en"
+    try:
+        effective_language = validate_language(effective_language) or "en"
+    except ValueError:
+        effective_language = "en"
     conv_request = ConversationRequest(
         user_id=str(current_user.id),
         conversation_id="",
@@ -215,6 +239,7 @@ async def chat_voice_turn(
             "grade_level": grade_level or "",
             "model": model or "",
             "socratic_mode": socratic_mode,
+            "voice_id": voice,
         },
     )
 
@@ -319,10 +344,18 @@ async def chat_tts(
     request: TTSRequest,
     current_user: User = Depends(get_current_user),
 ):
-    if not request.text.strip():
-        raise HTTPException(status_code=400, detail="Text is empty")
+    try:
+        text = validate_tts_text(request.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    result = await _speech_registry.synthesize(request.text, language=request.language.value)
+    try:
+        result = await _speech_registry.synthesize(text, language=request.language.value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("chat_tts_failed", error_type=type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Voice synthesis failed") from exc
     return Response(
         content=result.audio_bytes,
         media_type=f"audio/{result.format}",

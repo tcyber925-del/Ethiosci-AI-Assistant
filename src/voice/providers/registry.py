@@ -2,7 +2,7 @@ from typing import Optional
 
 import structlog
 
-from src.config import settings
+from src.config import get_addis_api_key, settings
 from src.llm.circuit_breaker import CircuitBreaker
 from src.observability.voice_metrics import (
     STTTimer,
@@ -11,6 +11,7 @@ from src.observability.voice_metrics import (
     record_stt_request,
     record_tts_request,
 )
+from src.voice.catalog import is_valid_voice, voice_language
 
 from .addis import AddisProvider
 from .azure import AzureSTTProvider
@@ -22,6 +23,7 @@ from .types import (
     SpeechProviderInfo,
     SynthesisResult,
     TranscriptResult,
+    normalize_language_code,
     resolve_tts_language,
 )
 
@@ -62,7 +64,7 @@ class SpeechProviderRegistry:
         if settings.azure_speech_key and settings.azure_speech_region:
             self._tts_providers["azure"] = AzureSTTProvider()
             self._tts_fallback_chain.insert(0, "azure")
-        if settings.addis_api_key:
+        if get_addis_api_key():
             addis = AddisProvider()
             self._stt_providers["addis"] = addis
             self._stt_fallback_chain.insert(0, "addis")
@@ -112,30 +114,58 @@ class SpeechProviderRegistry:
                 record_stt_request(name, language or "unknown", "ok")
                 return result
             except NotImplementedError as e:
-                logger.debug("provider_stt_unsupported", provider=name, error=str(e))
+                logger.debug("provider_stt_unsupported", provider=name)
                 last_error = e
+            except ValueError as e:
+                logger.info(
+                    "provider_stt_invalid_input",
+                    provider=name,
+                    error_type=type(e).__name__,
+                )
+                raise
             except Exception as e:
                 breaker.record_failure()
                 record_stt_request(name, language or "unknown", "error")
                 record_provider_error(name, "stt")
-                logger.warning("provider_failed", provider=name, error=str(e))
+                logger.warning(
+                    "provider_failed", provider=name, error_type=type(e).__name__
+                )
                 last_error = e
 
-        raise RuntimeError(
-            f"All STT providers failed. Last error: {last_error}"
-        ) from last_error
+        if isinstance(last_error, NotImplementedError):
+            raise last_error
+        raise RuntimeError("All STT providers failed") from last_error
 
     async def synthesize(
         self,
         text: str,
         language: Optional[str] = None,
+        voice: Optional[str] = None,
     ) -> SynthesisResult:
         ordered = self._tts_fallback_chain.copy()
 
-        # Platform supports Amharic and English only. Clamp any input
-        # (None/"both"/unsupported codes) so providers never auto-pick
-        # a language outside those two.
-        tts_language = resolve_tts_language(language, text)
+        # Reject unknown voices and mismatched language/voice pairs before any
+        # provider is called. These are client-input errors, not provider
+        # outages, so they must never touch the shared circuit breaker.
+        if voice is not None and not is_valid_voice(voice):
+            raise ValueError("Unknown voice_id")
+        explicit_language = normalize_language_code(language)
+        if voice is not None and explicit_language in ("am", "om", "en"):
+            selected_voice_language = voice_language(voice)
+            if selected_voice_language and selected_voice_language != explicit_language:
+                raise ValueError("Selected voice does not match language")
+
+        # Explicit am/om/en wins; otherwise infer from the selected Addis
+        # voice before falling back to text-script sniffing. Unsupported /
+        # None codes are still clamped so providers never receive them.
+        if explicit_language in ("am", "om", "en"):
+            tts_language = explicit_language
+        else:
+            inferred_language = voice_language(voice)
+            if inferred_language in ("am", "om", "en"):
+                tts_language = inferred_language
+            else:
+                tts_language = resolve_tts_language(language, text)
 
         last_error: Optional[Exception] = None
         for name in ordered:
@@ -147,25 +177,41 @@ class SpeechProviderRegistry:
                 continue
             if not await provider.is_available():
                 continue
+            provider_voice = voice if name == "addis" else None
+            provider_language = tts_language
+            if name != "addis" and tts_language == "om":
+                # Fallback providers only support am/en.
+                provider_language = resolve_tts_language(None, text)
             try:
                 with TTSTimer(name):
-                    result = await provider.synthesize(text, language=tts_language)
+                    result = await provider.synthesize(
+                        text, voice=provider_voice, language=provider_language
+                    )
                 breaker.record_success()
                 record_tts_request(name, "ok")
                 return result
             except NotImplementedError as e:
-                logger.debug("provider_tts_unsupported", provider=name, error=str(e))
+                logger.debug("provider_tts_unsupported", provider=name)
                 last_error = e
+            except ValueError as e:
+                logger.info(
+                    "provider_tts_invalid_input",
+                    provider=name,
+                    error_type=type(e).__name__,
+                )
+                raise
             except Exception as e:
                 breaker.record_failure()
                 record_tts_request(name, "error")
                 record_provider_error(name, "tts")
-                logger.warning("provider_tts_failed", provider=name, error=str(e))
+                logger.warning(
+                    "provider_tts_failed", provider=name, error_type=type(e).__name__
+                )
                 last_error = e
 
-        raise RuntimeError(
-            f"All TTS providers failed. Last error: {last_error}"
-        ) from last_error
+        if isinstance(last_error, NotImplementedError):
+            raise last_error
+        raise RuntimeError("All TTS providers failed") from last_error
 
     def get_providers_info(self) -> list[SpeechProviderInfo]:
         infos: list[SpeechProviderInfo] = []
@@ -185,22 +231,26 @@ class SpeechProviderRegistry:
         for name in self._stt_fallback_chain:
             provider = self._stt_providers.get(name)
             breaker = self._breakers.get(name)
-            stt.append({
-                "name": name,
-                "type": "stt",
-                "configured": provider is not None,
-                "breaker": breaker.to_dict() if breaker else None,
-            })
+            stt.append(
+                {
+                    "name": name,
+                    "type": "stt",
+                    "configured": provider is not None,
+                    "breaker": breaker.to_dict() if breaker else None,
+                }
+            )
         tts = []
         for name in self._tts_fallback_chain:
             provider = self._tts_providers.get(name)
             breaker = self._breakers.get(name)
-            tts.append({
-                "name": name,
-                "type": "tts",
-                "configured": provider is not None,
-                "breaker": breaker.to_dict() if breaker else None,
-            })
+            tts.append(
+                {
+                    "name": name,
+                    "type": "tts",
+                    "configured": provider is not None,
+                    "breaker": breaker.to_dict() if breaker else None,
+                }
+            )
         return {
             "stt": stt,
             "tts": tts,

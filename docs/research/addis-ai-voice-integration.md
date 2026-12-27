@@ -1,6 +1,6 @@
 # Addis AI × EthioBio Voice Engine — Integration Research
 
-**Date:** 2026-08-10 · **Status:** research/assessment only — no implementation.
+**Date:** 2026-08-10 · **Status:** implemented in issue #102 (see §9).
 **Source docs verified:** adisdev docs (contract verified 2026-07-23), PyPI `addisai` 0.2.0 JSON metadata.
 Every claim is tagged **[DOC]** (documented) or **[ASSUMPTION]** (inference; verify before building).
 
@@ -84,3 +84,14 @@ Every claim is tagged **[DOC]** (documented) or **[ASSUMPTION]** (inference; ver
 5. No partial transcripts from STT; no streaming TTS — both impact the existing partial-transcript UX.
 6. Realtime RAG/context attach not yet available — blocks curriculum-grounded realtime tutoring.
 7. Voice catalog churn — must implement `voices.list()` at startup + refresh.
+
+## 9. Implementation (issue #102)
+
+- **LLM provider:** `src/llm/providers/addis_ai.py` (`AddisAIProvider`, provider key `addis`) implements non-streaming and streaming `POST /api/v1/chat_generate`, health checks, and model listing. `ProviderManager` inserts it after Ollama and before OpenRouter when `ADDIS_AI_API_KEY` (or legacy `ADDIS_API_KEY`) is configured, with the shared circuit breaker and `/models` exposure (`addis/Addis-፩-አሌፍ`).
+- **Voice provider:** `src/voice/providers/addis.py` handles `addis-whisper` STT and Addis Voices 2 TTS; `src/voice/catalog.py` ships the live 28-voice catalog (19 Amharic + 9 Afaan Oromo). `SpeechProviderRegistry` places Addis first for STT/TTS when configured and falls back to Groq/Azure and Gemini/Edge-TTS otherwise. Addis-only voice IDs are not forwarded to fallback TTS providers.
+- **Realtime:** `src/voice/providers/addis_realtime.py` implements the documented WebSocket handshake, PCM16 audio envelopes, event decoding (`AddisRealtimeSession`), and exposes `AddisProvider.create_realtime_session()`.
+- **Configuration:** `ADDIS_AI_API_KEY`, `ADDIS_AI_BASE_URL` (default `https://api.addisassistant.com`), `ADDIS_AI_CHAT_MODEL` (default `Addis-፩-አሌፍ`), `ADDIS_AI_TARGET_LANGUAGE`, `ADDIS_AI_REALTIME_URL`, `ADDIS_AI_REALTIME_MODEL`; legacy `ADDIS_API_KEY` / `ADDIS_BASE_URL` remain accepted.
+- **API:** `src/api/voice.py` adds `GET /voice/voices`, `POST /voice/synthesize`, and `POST /voice/transcribe`. `GET /export/quiz/{id}` and `GET /export/lesson-plan/{id}` accept `format=audio` (optional `language` and `voice`) and return MP3/audio attachments. `POST /chat/voice` accepts an optional `voice` form field.
+- **Telegram:** `/voice` and the main-menu 🎙️ Voice button open a keyboard with all 28 voices plus a voice-quiz-mode toggle; selected voice and quiz mode are stored in `context.user_data`. Voice quiz mode reads quiz questions via TTS; voice notes use the registry STT path and the selected voice is propagated into the voice-turn TTS response.
+- **Tests:** `tests/test_addis_llm_provider.py`, `tests/test_addis_voice_catalog.py`, `tests/test_voice_api.py`, `tests/test_telegram_voice_menu.py`.
+- **Still open:** §8 items (notably OGG/Opus STT acceptance for Telegram voice notes, short-lived realtime auth, and realtime RAG attach).

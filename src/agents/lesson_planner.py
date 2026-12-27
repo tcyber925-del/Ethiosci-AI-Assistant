@@ -156,6 +156,11 @@ class LessonPlannerAgent(BaseAgent):
                 "Generate all content in Amharic (አማርኛ). "
                 "Lesson plan, activities, assessment — all in Amharic."
             )
+        elif language == "om":
+            lang_instruction = (
+                "Generate all content in Afaan Oromo. "
+                "Lesson plan, activities, assessment — all in Afaan Oromo."
+            )
         elif language == "both":
             lang_instruction = (
                 "Generate content in English with key terms and explanations also in Amharic."
@@ -341,6 +346,8 @@ Respond with valid JSON only."""
         lang_instruction = "Generate all content in English."
         if language == "am":
             lang_instruction = "Generate all content in Amharic (አማርኛ)."
+        elif language == "om":
+            lang_instruction = "Generate all content in Afaan Oromo."
         elif language == "both":
             lang_instruction = "Generate key terms in both English and Amharic."
 
@@ -367,6 +374,8 @@ Respond with valid JSON only."""
         lang_instruction = "Generate all content in English."
         if language == "am":
             lang_instruction = "Generate all content in Amharic."
+        elif language == "om":
+            lang_instruction = "Generate all content in Afaan Oromo."
 
         user_message = (
             f"Create differentiated activities for Grade {grade_level} science lesson on {topic}.\n"
@@ -391,6 +400,8 @@ Respond with valid JSON only."""
         lang_instruction = "Generate all content in English."
         if language == "am":
             lang_instruction = "Generate all content in Amharic."
+        elif language == "om":
+            lang_instruction = "Generate all content in Afaan Oromo."
 
         user_message = (
             f"Suggest diagrams for Grade {grade_level} science lesson on {topic}.\n"
@@ -415,6 +426,8 @@ Respond with valid JSON only."""
         lang_instruction = "Generate all content in English."
         if language == "am":
             lang_instruction = "Generate all content in Amharic."
+        elif language == "om":
+            lang_instruction = "Generate all content in Afaan Oromo."
 
         user_message = (
             f"Create misconception remediation activities for Grade {grade_level} "

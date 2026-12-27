@@ -391,3 +391,70 @@ async def test_process_stream_emits_structured_embedding_mismatch():
     error_payloads = [payload for payload in payloads if payload.get("error")]
     assert error_payloads
     assert error_payloads[-1]["metadata"]["error_code"] == "embedding_space_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_resolve_language_accepts_oromo():
+    import src.core.conversation.service as conv_service_module
+
+    service = conv_service_module.ConversationService()
+    mock_session = AsyncMock(spec=AsyncSession)
+
+    resolved = await service._resolve_language("om", "", mock_session)
+
+    assert resolved is conv_service_module.LanguageEnum.OM
+
+
+@pytest.mark.asyncio
+async def test_process_accepts_oromo_language_and_forwards_to_graph():
+    from types import SimpleNamespace
+
+    import src.core.conversation.service as conv_service_module
+
+    mock_result = SimpleNamespace(
+        answer="Deebii",
+        model_used="test-model",
+        confidence=0.9,
+        sources=[],
+        status="approved",
+        requires_teacher_review=False,
+        session_id="",
+        socratic_mode=False,
+        socratic_stage="",
+        socratic_focus="",
+        socratic_understanding="",
+        socratic_next_question="",
+        hint_level=0,
+        reveal_answer=False,
+        misconception_detected=False,
+        misconception_correction="",
+    )
+
+    with (
+        patch.object(
+            conv_service_module, "run_graph", new_callable=AsyncMock, return_value=mock_result
+        ) as mock_run_graph,
+        patch.object(
+            conv_service_module.output_guardrails,
+            "check",
+            return_value=MagicMock(blocked=False, redacted_text=None),
+        ),
+    ):
+        service = conv_service_module.ConversationService()
+        service._build_context = AsyncMock(return_value=_context_stub())
+        service._persist_history = AsyncMock(return_value={})
+        mock_session = AsyncMock(spec=AsyncSession)
+
+        req = ConversationRequest(
+            user_id=TEST_UUID,
+            conversation_id="conv-1",
+            session_id="session-1",
+            transcript="Akkam, akkam jirta?",
+            language="om",
+            modality="voice",
+        )
+
+        response = await service.process(req, mock_session)
+
+    assert mock_run_graph.await_args.kwargs["language"] is conv_service_module.LanguageEnum.OM
+    assert response.language == "om"

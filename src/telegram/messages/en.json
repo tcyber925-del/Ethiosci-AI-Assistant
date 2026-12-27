@@ -219,5 +219,17 @@
     "not_found": "No teacher account found with that email. Make sure you registered as a teacher on the dashboard first.",
     "already_linked": "This Telegram is already linked to a teacher account.",
     "wrong_otp": "❌ Invalid code. Please try again or use /link to restart."
+  },
+  "voice_btn": "🎙️ Voice",
+  "voice": {
+    "title": "🎙️ Voice Settings",
+    "choose": "Choose a voice:",
+    "current": "Current voice: {voice}",
+    "set": "Voice set to {voice}",
+    "quiz_on": "🔊 Voice quiz mode: ON",
+    "quiz_off": "🔇 Voice quiz mode: OFF",
+    "quiz_enabled_msg": "Voice quiz mode enabled. Quiz questions will be read aloud.",
+    "quiz_disabled_msg": "Voice quiz mode disabled.",
+    "menu_hint": "Tap a voice to select it. Tap the quiz button to toggle spoken quiz questions."
   }
 }

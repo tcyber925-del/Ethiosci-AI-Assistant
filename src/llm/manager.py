@@ -3,8 +3,14 @@ from collections.abc import AsyncGenerator
 
 import structlog
 
-from src.config import settings
+from src.config import get_addis_api_key, settings
 from src.llm.circuit_breaker import CircuitBreaker
+from src.llm.language import (
+    SUPPORTED_ADDIS_LANGUAGES,
+    infer_request_language,
+    with_language_marker,
+)
+from src.llm.providers.addis_ai import AddisAIProvider
 from src.llm.providers.anthropic_provider import AnthropicProvider
 from src.llm.providers.base import LLMProvider
 from src.llm.providers.ollama import OllamaProvider
@@ -37,6 +43,11 @@ class ProviderManager:
         """Initialize all configured providers."""
         ollama = OllamaProvider()
         self._providers["ollama"] = ollama
+
+        # Addis AI sits after Ollama and before OpenRouter when configured.
+        if get_addis_api_key():
+            self._providers["addis"] = AddisAIProvider()
+            self._fallback_chain.append("addis")
 
         self._providers["openrouter"] = OpenRouterProvider()
         if settings.openrouter_api_key:
@@ -125,6 +136,7 @@ class ProviderManager:
         model_to_use = preferred_model or self._active_model
         errors: list[str] = []
         skipped: list[str] = []
+        request_language = infer_request_language(messages)
 
         if "/" not in model_to_use:
             candidate = f"ollama/{model_to_use}"
@@ -146,6 +158,13 @@ class ProviderManager:
             if not breaker.is_available:
                 skipped.append(f"{provider_name}: circuit_open")
                 continue
+            if (
+                provider_name == "addis"
+                and request_language is not None
+                and request_language not in SUPPORTED_ADDIS_LANGUAGES
+            ):
+                skipped.append(f"{provider_name}: language_unsupported")
+                continue
             if not await provider.is_available():
                 skipped.append(f"{provider_name}: unavailable")
                 continue
@@ -155,8 +174,13 @@ class ProviderManager:
                 # providers keep their own defaults, since a model name is rarely
                 # portable across providers.
                 provider_model = model_name if provider_name == preferred_provider else None
+                provider_messages = (
+                    with_language_marker(messages, request_language)
+                    if provider_name == "addis" and request_language
+                    else messages
+                )
                 response = await provider.chat(
-                    messages=messages,
+                    messages=provider_messages,
                     temperature=temperature,
                     max_tokens=max_tokens,
                     model=provider_model,
@@ -181,14 +205,22 @@ class ProviderManager:
                     "confidence": 0.85,
                     "usage": response.usage,
                 }
+            except NotImplementedError as e:
+                skipped.append(f"{provider_name}: language_unsupported")
+                logger.debug(
+                    "provider_manager_provider_unsupported",
+                    provider=provider_name,
+                    error_type=type(e).__name__,
+                )
+                continue
             except Exception as e:
-                error = str(e)
-                errors.append(f"{provider_name}: {error[:240]}")
+                error_type = type(e).__name__
+                errors.append(f"{provider_name}: {error_type}")
                 breaker.record_failure()
                 logger.warning(
                     "provider_manager_provider_failed",
                     provider=provider_name,
-                    error=error,
+                    error_type=error_type,
                 )
                 continue
 
@@ -216,6 +248,7 @@ class ProviderManager:
         model_to_use = preferred_model or self._active_model
         errors: list[str] = []
         skipped: list[str] = []
+        request_language = infer_request_language(messages)
 
         if "/" not in model_to_use:
             candidate = f"ollama/{model_to_use}"
@@ -239,6 +272,13 @@ class ProviderManager:
             if not breaker.is_available:
                 skipped.append(f"{provider_name}: circuit_open")
                 continue
+            if (
+                provider_name == "addis"
+                and request_language is not None
+                and request_language not in SUPPORTED_ADDIS_LANGUAGES
+            ):
+                skipped.append(f"{provider_name}: language_unsupported")
+                continue
             if not await provider.is_available():
                 skipped.append(f"{provider_name}: unavailable")
                 continue
@@ -249,8 +289,13 @@ class ProviderManager:
                 # providers keep their own defaults, since a model name is rarely
                 # portable across providers.
                 provider_model = model_name if provider_name == preferred_provider else None
+                provider_messages = (
+                    with_language_marker(messages, request_language)
+                    if provider_name == "addis" and request_language
+                    else messages
+                )
                 async for token in provider.chat_stream(
-                    messages=messages,
+                    messages=provider_messages,
                     temperature=temperature,
                     max_tokens=max_tokens,
                     model=provider_model,
@@ -271,19 +316,27 @@ class ProviderManager:
                 )
                 breaker.record_success()
                 return  # success
+            except NotImplementedError as e:
+                skipped.append(f"{provider_name}: language_unsupported")
+                logger.debug(
+                    "provider_manager_stream_unsupported",
+                    provider=provider_name,
+                    error_type=type(e).__name__,
+                )
+                continue
             except Exception as e:
-                error = str(e)
-                errors.append(f"stream {provider_name}: {error[:240]}")
+                error_type = type(e).__name__
+                errors.append(f"stream {provider_name}: {error_type}")
                 breaker.record_failure()
                 logger.warning(
                     "provider_manager_stream_failed",
                     provider=provider_name,
-                    error=error,
+                    error_type=error_type,
                 )
                 if emitted:
                     # Part of the answer already reached the client; retrying
                     # would duplicate or corrupt it.
-                    raise
+                    raise RuntimeError(f"LLM stream failed ({error_type})") from None
                 continue
 
         if not emitted_any:
@@ -299,8 +352,9 @@ class ProviderManager:
                     preferred_model=preferred_model,
                 )
             except Exception as e:
-                errors.append(f"non-streaming: {str(e)[:240]}")
-                logger.warning("non_streaming_fallback_failed", error=str(e))
+                error_type = type(e).__name__
+                errors.append(f"non-streaming: {error_type}")
+                logger.warning("non_streaming_fallback_failed", error_type=error_type)
             else:
                 if result.get("content", "").strip():
                     yield result["content"]

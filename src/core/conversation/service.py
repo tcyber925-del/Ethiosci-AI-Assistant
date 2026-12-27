@@ -351,6 +351,7 @@ class ConversationService:
         model = metadata.get("model")
         hint_level = metadata.get("hint_level", 0)
         reveal_answer = metadata.get("reveal_answer", False)
+        voice_id = metadata.get("voice_id")
         socratic_mode = resolve_socratic_mode(
             metadata.get("socratic_mode"), reveal_answer=reveal_answer
         )
@@ -431,19 +432,30 @@ class ConversationService:
             answer_text = "".join(text_buffer).strip()
 
             try:
+                tts_language = (
+                    effective_language.value
+                    if hasattr(effective_language, "value")
+                    else str(effective_language)
+                )
+                if voice_id:
+                    from src.voice.catalog import voice_language
+
+                    tts_language = voice_language(voice_id) or tts_language
                 tts_result = await _speech_registry.synthesize(
                     answer_text,
-                    language=(
-                        effective_language.value
-                        if hasattr(effective_language, "value")
-                        else str(effective_language)
-                    ),
+                    language=tts_language,
+                    voice=voice_id,
                 )
                 audio = tts_result.audio_bytes
                 chunk_size = 15 * 1024
                 for i in range(0, len(audio), chunk_size):
                     b64 = base64.b64encode(audio[i : i + chunk_size]).decode()
-                    chunk = TokenChunk(delta="", node="audio", audio_b64=b64)
+                    chunk = TokenChunk(
+                        delta="",
+                        node="audio",
+                        audio_b64=b64,
+                        metadata={"audio_format": tts_result.format or "mp3"},
+                    )
                     yield f"data: {chunk.model_dump_json()}\n\n"
             except Exception as tts_e:
                 logger.warning("voice_turn_tts_failed", error=str(tts_e))
