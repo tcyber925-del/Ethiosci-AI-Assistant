@@ -1,8 +1,12 @@
+import asyncio
+import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from fastapi import WebSocketDisconnect
+from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
 from src.api import export as export_api
@@ -11,6 +15,8 @@ from src.api.auth import get_current_user
 from src.database.models import User, UserRole
 from src.database.session import get_session
 from src.main import app
+from src.voice.providers.addis_realtime import RealtimeEvent
+from src.voice.providers.registry import SpeechProviderRegistry
 from src.voice.providers.types import SynthesisResult, TranscriptResult
 
 
@@ -129,6 +135,35 @@ class TestVoiceSynthesizeEndpoint:
             )
         assert response.status_code == 400
 
+    async def test_oromo_voice_without_language_selects_oromo(self, monkeypatch):
+        calls = []
+
+        class _CapturingAddis:
+            async def is_available(self):
+                return True
+
+            async def synthesize(self, text, voice=None, language=None):
+                calls.append((text, voice, language))
+                return SynthesisResult(audio_bytes=b"ID3oromo", format="mp3")
+
+        registry = SpeechProviderRegistry.__new__(SpeechProviderRegistry)
+        registry._stt_providers = {}
+        registry._tts_providers = {"addis": _CapturingAddis()}
+        registry._stt_fallback_chain = []
+        registry._tts_fallback_chain = ["addis"]
+        registry._breakers = {}
+        monkeypatch.setattr(voice_api, "_speech_registry", registry)
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/voice/synthesize",
+                json={"text": "Akkam", "voice": "om-bikila"},
+            )
+
+        assert response.status_code == 200
+        assert calls == [("Akkam", "om-bikila", "om")]
+
 
 class TestVoiceTranscribeEndpoint:
     async def test_transcribes_audio(self, fake_speech):
@@ -156,6 +191,142 @@ class TestVoiceTranscribeEndpoint:
                 files={"audio": ("empty.wav", b"", "audio/wav")},
             )
         assert response.status_code == 400
+
+    async def test_invalid_language_returns_400(self, fake_speech):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/voice/transcribe",
+                files={"audio": ("sample.wav", b"RIFF" + b"\x00" * 40, "audio/wav")},
+                data={"language": "fr"},
+            )
+        assert response.status_code == 400
+        fake_speech.transcribe.assert_not_awaited()
+
+    async def test_oromo_voice_infers_stt_language(self, fake_speech):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/voice/transcribe",
+                files={"audio": ("sample.wav", b"RIFF" + b"\x00" * 40, "audio/wav")},
+                data={"voice": "om-bikila"},
+            )
+        assert response.status_code == 200
+        assert fake_speech.transcribe.await_args.kwargs["language"] == "om"
+
+
+class _FakeRealtimeSession:
+    def __init__(self, *, ready_error=None, responses=None):
+        self.model = "test-realtime-model"
+        self.connected = False
+        self.closed = False
+        self.sent_audio: list[bytes] = []
+        self._ready_error = ready_error
+        self._responses = list(responses or [])
+        self._queue = None
+
+    async def connect(self):
+        self.connected = True
+        self._queue = asyncio.Queue()
+        return self
+
+    async def wait_ready(self, timeout=10.0):
+        if self._ready_error:
+            raise self._ready_error
+        return RealtimeEvent(setup_complete=True)
+
+    async def send_audio(self, data: bytes):
+        self.sent_audio.append(data)
+        if self._responses:
+            await self._queue.put(self._responses.pop(0))
+
+    async def recv_event(self):
+        return await self._queue.get()
+
+    async def close(self):
+        self.closed = True
+
+
+class TestVoiceRealtimeWebSocket:
+    def _patch_auth(self, monkeypatch):
+        async def fake_auth(websocket):
+            return SimpleNamespace(id=uuid4())
+
+        monkeypatch.setattr(voice_api, "_authenticate_websocket", fake_auth)
+
+    def test_bridges_client_audio_and_provider_events(self, monkeypatch):
+        self._patch_auth(monkeypatch)
+        fake_session = _FakeRealtimeSession(
+            responses=[
+                RealtimeEvent(
+                    audio=b"\x03\x04",
+                    text="hi",
+                    turn_complete=True,
+                    usage={"total": 1},
+                )
+            ]
+        )
+        monkeypatch.setattr(voice_api, "_create_realtime_session", lambda: fake_session)
+
+        client = TestClient(app)
+        try:
+            with client.websocket_connect("/voice/realtime?token=test-token") as ws:
+                assert ws.receive_json() == {
+                    "type": "ready",
+                    "model": "test-realtime-model",
+                }
+                ws.send_bytes(b"\x00\x01")
+                response = ws.receive_json()
+                assert response["type"] == "response"
+                assert response["audio_b64"] == base64.b64encode(b"\x03\x04").decode()
+                assert response["text"] == "hi"
+                assert response["turn_complete"] is True
+                assert response["usage"] == {"total": 1}
+
+                ws.send_json({"type": "ping"})
+                assert ws.receive_json() == {"type": "pong"}
+                ws.send_json(
+                    {
+                        "type": "audio",
+                        "data": base64.b64encode(b"\x05\x06").decode(),
+                    }
+                )
+        finally:
+            client.close()
+
+        assert fake_session.connected is True
+        assert fake_session.sent_audio == [b"\x00\x01", b"\x05\x06"]
+        assert fake_session.closed is True
+
+    def test_missing_token_is_rejected(self):
+        client = TestClient(app)
+        try:
+            with client.websocket_connect("/voice/realtime") as ws:
+                error = ws.receive_json()
+                assert error["type"] == "error"
+                assert error["code"] == "auth_missing_token"
+                with pytest.raises(WebSocketDisconnect) as exc_info:
+                    ws.receive_json()
+        finally:
+            client.close()
+        assert exc_info.value.code == 4401
+
+    def test_provider_connect_error_is_reported(self, monkeypatch):
+        self._patch_auth(monkeypatch)
+        fake_session = _FakeRealtimeSession(ready_error=RuntimeError("upstream down"))
+        monkeypatch.setattr(voice_api, "_create_realtime_session", lambda: fake_session)
+
+        client = TestClient(app)
+        try:
+            with client.websocket_connect("/voice/realtime?token=test-token") as ws:
+                error = ws.receive_json()
+                assert error == {"type": "error", "error": "upstream down"}
+                with pytest.raises(WebSocketDisconnect) as exc_info:
+                    ws.receive_json()
+        finally:
+            client.close()
+        assert exc_info.value.code == 1011
+        assert fake_session.closed is True
 
 
 class TestAudioExport:
@@ -186,6 +357,8 @@ class TestAudioExport:
         text = fake_speech.synthesize.await_args.args[0]
         assert "What is a cell?" in text
         assert "The nucleus is the control center." in text
+        assert "A) Nucleus" in text
+        assert "A) A)" not in text
 
     async def test_lesson_plan_audio_export(self, fake_speech, mock_session_override):
         lesson_id = uuid4()

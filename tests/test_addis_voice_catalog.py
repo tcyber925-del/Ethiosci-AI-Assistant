@@ -150,6 +150,56 @@ class TestAddisProviderExtended:
         request_data = json.loads(fake.calls[0][2]["data"]["request_data"])
         assert request_data == {"language_code": "om"}
 
+    async def test_transcribe_none_tags_oromo_transcript(self, monkeypatch):
+        monkeypatch.setattr(settings, "addis_api_key", "sk-test")
+        monkeypatch.setattr(settings, "addis_ai_api_key", "")
+        fake = _FakeClient(
+            [
+                httpx.Response(
+                    200,
+                    json={
+                        "status": "success",
+                        "data": {
+                            "transcription": "Akkam, akkam jirta? Ani barataa dha.",
+                            "usage_metadata": {"totalBilledDuration": "3s"},
+                        },
+                        "confidence": 0.9,
+                    },
+                )
+            ]
+        )
+        monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: fake)
+
+        result = await AddisProvider().transcribe(b"audio")
+
+        request_data = json.loads(fake.calls[0][2]["data"]["request_data"])
+        assert request_data == {"language_code": "am"}
+        assert result.language == "om"
+
+    async def test_transcribe_none_still_tags_english_as_en(self, monkeypatch):
+        monkeypatch.setattr(settings, "addis_api_key", "sk-test")
+        monkeypatch.setattr(settings, "addis_ai_api_key", "")
+        fake = _FakeClient(
+            [
+                httpx.Response(
+                    200,
+                    json={
+                        "status": "success",
+                        "data": {
+                            "transcription": "Good morning, how are you today?",
+                            "usage_metadata": {"totalBilledDuration": "2s"},
+                        },
+                        "confidence": 0.9,
+                    },
+                )
+            ]
+        )
+        monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: fake)
+
+        result = await AddisProvider().transcribe(b"audio")
+
+        assert result.language == "en"
+
     async def test_provider_get_voices_and_info(self, monkeypatch):
         monkeypatch.setattr(settings, "addis_api_key", "sk-test")
         monkeypatch.setattr(settings, "addis_ai_api_key", "")
@@ -265,6 +315,28 @@ class TestRealtimeProtocol:
 
 
 class TestRegistryRouting:
+    async def test_om_voice_without_language_resolves_oromo(self):
+        calls = []
+
+        class _CapturingAddis:
+            async def is_available(self):
+                return True
+
+            async def synthesize(self, text, voice=None, language=None):
+                calls.append((text, voice, language))
+                return SynthesisResult(audio_bytes=b"mp3", format="mp3")
+
+        registry = SpeechProviderRegistry.__new__(SpeechProviderRegistry)
+        registry._stt_providers = {}
+        registry._tts_providers = {"addis": _CapturingAddis()}
+        registry._stt_fallback_chain = []
+        registry._tts_fallback_chain = ["addis"]
+        registry._breakers = {}
+
+        await registry.synthesize("Akkam", voice="om-bikila")
+
+        assert calls == [("Akkam", "om-bikila", "om")]
+
     async def test_addis_voice_not_forwarded_and_om_clamped_on_fallback(self):
         calls = []
 

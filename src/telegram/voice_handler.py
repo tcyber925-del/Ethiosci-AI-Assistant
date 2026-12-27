@@ -13,6 +13,7 @@ from src.core.audio_storage import AudioStorageService
 from src.core.conversation.service import ConversationService as _ConversationService
 from src.database.models import User
 from src.database.session import async_session_factory
+from src.voice.catalog import voice_language
 from src.voice.gateways import TelegramVoiceAdapter
 from src.voice.gateways.telegram import VOICE_SESSION_KEY
 from src.voice.providers import SpeechProviderRegistry
@@ -169,6 +170,11 @@ async def _resolve_db_user(telegram_id: int):
 
 
 async def _resolve_language(telegram_id: int, context) -> str:
+    # The selected voice implies the spoken language (am/om), including
+    # Afaan Oromo, which the session language setting alone cannot express.
+    selected_voice_language = voice_language((context.user_data or {}).get("voice_id"))
+    if selected_voice_language:
+        return selected_voice_language
     session_lang = context.user_data.get("language")
     if session_lang:
         return "" if session_lang == "both" else session_lang

@@ -11,6 +11,7 @@ from src.observability.voice_metrics import (
     record_stt_request,
     record_tts_request,
 )
+from src.voice.catalog import voice_language
 
 from .addis import AddisProvider
 from .azure import AzureSTTProvider
@@ -22,6 +23,7 @@ from .types import (
     SpeechProviderInfo,
     SynthesisResult,
     TranscriptResult,
+    normalize_language_code,
     resolve_tts_language,
 )
 
@@ -131,10 +133,18 @@ class SpeechProviderRegistry:
     ) -> SynthesisResult:
         ordered = self._tts_fallback_chain.copy()
 
-        # Platform supports Amharic and English only. Clamp any input
-        # (None/"both"/unsupported codes) so providers never auto-pick
-        # a language outside those two.
-        tts_language = resolve_tts_language(language, text)
+        # Explicit am/om/en wins; otherwise infer from the selected Addis
+        # voice before falling back to text-script sniffing. Unsupported /
+        # None codes are still clamped so providers never receive them.
+        explicit_language = normalize_language_code(language)
+        if explicit_language in ("am", "om", "en"):
+            tts_language = explicit_language
+        else:
+            inferred_language = voice_language(voice)
+            if inferred_language in ("am", "om", "en"):
+                tts_language = inferred_language
+            else:
+                tts_language = resolve_tts_language(language, text)
 
         last_error: Optional[Exception] = None
         for name in ordered:

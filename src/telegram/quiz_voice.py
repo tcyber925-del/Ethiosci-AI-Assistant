@@ -11,6 +11,7 @@ from src.telegram.keyboards import (
     quiz_result_keyboard,
 )
 from src.telegram.voice_handler import _resolve_db_user
+from src.voice.catalog import voice_language
 from src.voice.providers import SpeechProviderRegistry
 from telegram import Update
 
@@ -84,6 +85,9 @@ async def _download_voice(message) -> bytes:
 
 
 async def _resolve_language(telegram_id: int, context) -> str:
+    selected_voice_language = voice_language((context.user_data or {}).get("voice_id"))
+    if selected_voice_language:
+        return selected_voice_language
     session_lang = context.user_data.get("language")
     if session_lang:
         return "" if session_lang == "both" else session_lang

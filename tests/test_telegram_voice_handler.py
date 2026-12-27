@@ -60,6 +60,13 @@ class TestResolveLanguage:
         assert await voice_handler._resolve_language(12345, context) == "am"
 
     @pytest.mark.asyncio
+    async def test_voice_handler_selected_oromo_voice_overrides_language(self):
+        # The chosen voice implies the spoken language, including Afaan Oromo
+        # which the session language setting ("am"/"en"/"both") cannot express.
+        context = SimpleNamespace(user_data={"language": "en", "voice_id": "om-bikila"})
+        assert await voice_handler._resolve_language(12345, context) == "om"
+
+    @pytest.mark.asyncio
     async def test_voice_handler_uses_db_language_preference(self, monkeypatch):
         """Regression: User model has language_preference, not language."""
         mock_session = AsyncMock()
@@ -112,6 +119,11 @@ class TestResolveLanguage:
 
         context = SimpleNamespace(user_data={})
         assert await quiz_voice._resolve_language(12345, context) == ""
+
+    @pytest.mark.asyncio
+    async def test_quiz_voice_selected_oromo_voice_overrides_language(self):
+        context = SimpleNamespace(user_data={"language": "en", "voice_id": "om-bikila"})
+        assert await quiz_voice._resolve_language(12345, context) == "om"
 
     @pytest.mark.asyncio
     async def test_quiz_voice_uses_db_language_preference(self, monkeypatch):

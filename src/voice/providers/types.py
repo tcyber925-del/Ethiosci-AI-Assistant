@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, field
 from typing import Dict, Optional
 
@@ -13,6 +14,149 @@ _WHISPER_LANGUAGE_NAMES: dict[str, str] = {
 }
 
 _KNOWN_CODES = frozenset({"en", "am", "om", "both"})
+
+# Common Afaan Oromo words used only as a best-effort fallback when a
+# provider cannot auto-detect the spoken language (addis-whisper). Keep
+# entries distinctive enough not to fire on ordinary English transcripts.
+_OROMO_WORDS = frozenset(
+    {
+        "akkam",
+        "nagaa",
+        "nagaan",
+        "jirta",
+        "jirtu",
+        "jira",
+        "jiru",
+        "jirti",
+        "galatoomaa",
+        "galatoomi",
+        "maal",
+        "maali",
+        "maaloo",
+        "eenyu",
+        "eessa",
+        "yoom",
+        "fayyaa",
+        "fayyaadha",
+        "dubbii",
+        "gaaffii",
+        "deebii",
+        "barataa",
+        "barattoota",
+        "barsiisaa",
+        "barsiisota",
+        "barumsa",
+        "barachuu",
+        "barachaa",
+        "barata",
+        "barnoota",
+        "kitaaba",
+        "qormaata",
+        "qormaataa",
+        "mana",
+        "dhalootaa",
+        "biyya",
+        "afaan",
+        "oromo",
+        "nuti",
+        "isin",
+        "isaa",
+        "ishee",
+        "ani",
+        "ati",
+        "kana",
+        "sana",
+        "dhufte",
+        "dhufa",
+        "dhuftan",
+        "deeme",
+        "deemte",
+        "argite",
+        "argina",
+        "beekta",
+        "beekti",
+        "barbaada",
+        "barbaaduu",
+        "dubbachuu",
+        "dubbata",
+        "qabaa",
+        "qaba",
+        "qabdi",
+        "walaloo",
+        "seenaa",
+        "gammachuu",
+        "jaalala",
+        "abdii",
+        "amantii",
+        "nyaata",
+        "bishaan",
+        "buna",
+        "uffata",
+        "guyyaa",
+        "waggaa",
+        "dura",
+        "booda",
+        "har'a",
+        "boru",
+        "kaleessa",
+        "mootii",
+        "saba",
+        "uumaa",
+        "sirna",
+        "qajeelcha",
+        "mirga",
+        "dirqama",
+        "hojii",
+        "namoonni",
+        "kunneen",
+        "waan",
+        "wanta",
+        "hedduu",
+        "tokko",
+        "lama",
+        "sadii",
+        "afur",
+        "shan",
+        "ja'a",
+        "torba",
+        "saddeet",
+        "sagal",
+        "kudhan",
+        "barnootaa",
+        "barsan",
+    }
+)
+
+_OROMO_SUFFIXES = ("oota", "ootaa", "dha", "tti", "achuu", "uu")
+
+
+def _looks_like_oromo(text: str) -> bool:
+    """Best-effort Oromo-vs-English signal for Latin-script transcripts."""
+    words = re.findall(r"[a-z']+", text.lower())
+    if not words:
+        return False
+    hits = [word for word in words if word in _OROMO_WORDS]
+    if any(len(word) >= 5 for word in hits) or len(hits) >= 2:
+        return True
+    # Orthographic fallback: Afaan Oromo commonly uses doubled vowels and
+    # suffixes such as -oota/-dha/-tti. Require two independent signals so
+    # short English phrases such as "good book" are not mislabelled.
+    orthographic = [
+        word
+        for word in words
+        if len(word) >= 4
+        and (
+            bool(re.search(r"(aa|ee|ii|oo|uu)", word))
+            or word.endswith(_OROMO_SUFFIXES)
+            or "dh" in word
+        )
+    ]
+    distinctive = sum(
+        1
+        for word in words
+        if "dh" in word or word.endswith(_OROMO_SUFFIXES) or word.startswith("q")
+    )
+    return len(orthographic) >= 2 and distinctive >= 1
 
 # TTS output is supported in Amharic, Afaan Oromo (Addis Voices 2) and
 # English (fallback providers). Anything else must be clamped before
@@ -51,11 +195,16 @@ def _contains_ethiopic(text: str) -> bool:
 def detect_transcript_language(text: str) -> str:
     """Best-effort language tag from a transcript's script.
 
-    Returns "am" when the text contains Ethiopic script, otherwise "en".
-    Used to label results when a provider was given no explicit
-    language (e.g. addis-whisper's universal "am" hint).
+    Returns "am" when the text contains Ethiopic script, "om" for text
+    showing Afaan Oromo vocabulary/orthography, otherwise "en". Used to
+    label results when a provider was given no explicit language (e.g.
+    addis-whisper's universal "am" hint).
     """
-    return "am" if _contains_ethiopic(text) else "en"
+    if _contains_ethiopic(text):
+        return "am"
+    if _looks_like_oromo(text):
+        return "om"
+    return "en"
 
 
 def resolve_tts_language(language: Optional[str], text: str = "") -> str:

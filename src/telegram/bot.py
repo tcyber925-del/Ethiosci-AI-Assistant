@@ -3667,7 +3667,6 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("assignments", assignments_command))
     app.add_handler(CommandHandler("submit", submit_command))
     app.add_handler(MessageHandler(filters.Document.ALL, handle_document_upload))
-    app.add_handler(MessageHandler(filters.VOICE, handle_voice_message))
 
     link_handler = ConversationHandler(
         entry_points=[CommandHandler("link", link_command)],
@@ -3743,6 +3742,10 @@ def build_app() -> Application:
         per_user=True,
     )
     app.add_handler(quiz_handler)
+    # Registered after the quiz ConversationHandler so voice messages in an
+    # active quiz state reach handle_quiz_voice_answer instead of general chat
+    # (PTB dispatches at most one handler per group, in registration order).
+    app.add_handler(MessageHandler(filters.VOICE, handle_voice_message))
 
     lesson_handler = ConversationHandler(
         entry_points=[CallbackQueryHandler(handle_lesson_start, pattern="^lesson_plan$")],

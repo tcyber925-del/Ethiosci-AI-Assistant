@@ -1,26 +1,46 @@
-"""Voice API endpoints: TTS synthesis and STT transcription."""
+"""Voice API endpoints: TTS synthesis, STT transcription, and realtime audio."""
 
+import asyncio
+import base64
+import binascii
+import json
 from typing import Optional
 
 import structlog
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from src.api.auth import get_current_user
-from src.config import settings
+from src.api.auth import get_current_user, resolve_user_from_token
+from src.config import get_addis_api_key, settings
+from src.core.errors import AuthError
 from src.database.models import User
+from src.database.session import async_session_factory
 from src.voice.audio import guess_mime_from_bytes
 from src.voice.catalog import (
     VOICE_CATALOG,
     default_voice_for_language,
     is_valid_voice,
+    voice_language,
 )
+from src.voice.providers import AddisProvider
 from src.voice.providers import speech_registry as _speech_registry
 from src.voice.providers.types import normalize_language_code
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/voice", tags=["Voice"])
+
+_REALTIME_READY_TIMEOUT = 10.0
 
 _MEDIA_TYPES = {
     "mp3": "audio/mpeg",
@@ -32,7 +52,7 @@ _MEDIA_TYPES = {
 
 class VoiceSynthesizeRequest(BaseModel):
     text: str = Field(..., min_length=1)
-    language: str = "am"
+    language: Optional[str] = None
     voice: Optional[str] = None
 
 
@@ -68,12 +88,14 @@ async def voice_synthesize(
     if not text:
         raise HTTPException(status_code=400, detail="Text is empty")
 
-    language = normalize_language_code(request.language)
-    if language not in ("am", "om", "en"):
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported language; use am, om, or en",
-        )
+    language: Optional[str] = None
+    if request.language is not None:
+        language = normalize_language_code(request.language)
+        if language not in ("am", "om", "en"):
+            raise HTTPException(
+                status_code=400,
+                detail="Unsupported language; use am, om, or en",
+            )
 
     if request.voice is not None and not is_valid_voice(request.voice):
         raise HTTPException(status_code=400, detail="Unknown voice_id")
@@ -103,6 +125,7 @@ async def voice_synthesize(
 async def voice_transcribe(
     audio: UploadFile = File(...),
     language: Optional[str] = Form(None),
+    voice: Optional[str] = Form(None),
     preferred_provider: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
 ):
@@ -119,10 +142,20 @@ async def voice_transcribe(
             ),
         )
 
+    if voice is not None and not is_valid_voice(voice):
+        raise HTTPException(status_code=400, detail="Unknown voice_id")
+
     mime_type = audio.content_type or guess_mime_from_bytes(audio_bytes) or "audio/webm"
-    lang = normalize_language_code(language) if language else None
-    if language and lang not in ("am", "om", "en"):
-        lang = language.strip().lower()
+    lang: Optional[str] = None
+    if language is not None:
+        lang = normalize_language_code(language)
+        if lang not in ("am", "om", "en"):
+            raise HTTPException(
+                status_code=400,
+                detail="Unsupported language; use am, om, or en",
+            )
+    elif voice:
+        lang = voice_language(voice)
 
     try:
         result = await _speech_registry.transcribe(
@@ -144,3 +177,183 @@ async def voice_transcribe(
         "language_confidence": result.language_confidence,
         "duration_seconds": result.duration_seconds,
     }
+
+
+# ── Realtime audio WebSocket bridge ─────────────────────────────────────
+
+
+def _extract_websocket_token(websocket: WebSocket) -> Optional[str]:
+    auth_header = websocket.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        if token:
+            return token
+    token = websocket.query_params.get("token") or websocket.query_params.get("access_token")
+    return token or None
+
+
+async def _authenticate_websocket(websocket: WebSocket) -> User:
+    token = _extract_websocket_token(websocket)
+    if not token:
+        raise AuthError("missing_token", "Authentication required")
+    async with async_session_factory()() as session:
+        return await resolve_user_from_token(token, session)
+
+
+def _create_realtime_session():
+    if not get_addis_api_key():
+        raise RuntimeError("ADDIS_API_KEY not configured")
+    return AddisProvider().create_realtime_session()
+
+
+def _decode_realtime_client_frame(text: str) -> Optional[bytes]:
+    """Decode a client JSON frame; return None for a control ping."""
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Realtime frame was not valid JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Realtime frame must be a JSON object")
+    frame_type = payload.get("type")
+    if frame_type == "ping":
+        return None
+    if frame_type not in (None, "audio"):
+        raise ValueError(f"Unsupported realtime frame type: {frame_type}")
+    encoded = payload.get("data") or payload.get("audio")
+    if not isinstance(encoded, str) or not encoded:
+        raise ValueError("Audio frame must include base64 'data'")
+    try:
+        return base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError("Audio frame contains invalid base64 data") from exc
+
+
+def _serialize_realtime_event(event) -> dict:
+    return {
+        "type": "response",
+        "audio_b64": base64.b64encode(event.audio).decode("ascii") if event.audio else None,
+        "text": event.text,
+        "turn_complete": event.turn_complete,
+        "usage": event.usage or {},
+    }
+
+
+async def _safe_ws_send_json(websocket: WebSocket, payload: dict) -> bool:
+    try:
+        await websocket.send_json(payload)
+        return True
+    except Exception:
+        return False
+
+
+async def _safe_ws_close(websocket: WebSocket, code: int = 1000, reason: str = "") -> None:
+    try:
+        await websocket.close(code=code, reason=reason)
+    except Exception:
+        pass
+
+
+async def _close_realtime_session(session) -> None:
+    if session is None:
+        return
+    try:
+        await session.close()
+    except Exception as exc:
+        logger.warning("voice_realtime_close_failed", error=str(exc))
+
+
+async def _bridge_client_to_realtime(websocket: WebSocket, session) -> None:
+    """Forward client PCM16 frames (binary or JSON base64) to Addis."""
+    while True:
+        message = await websocket.receive()
+        if message.get("type") == "websocket.disconnect":
+            return
+        audio_bytes = message.get("bytes")
+        if audio_bytes is not None:
+            if not audio_bytes:
+                raise ValueError("Received empty audio frame")
+            await session.send_audio(audio_bytes)
+            continue
+        text = message.get("text")
+        if text is not None:
+            chunk = _decode_realtime_client_frame(text)
+            if chunk is None:
+                await websocket.send_json({"type": "pong"})
+                continue
+            if not chunk:
+                raise ValueError("Received empty audio frame")
+            await session.send_audio(chunk)
+
+
+async def _bridge_realtime_to_client(websocket: WebSocket, session) -> None:
+    """Relay decoded Addis realtime events to the client WebSocket."""
+    while True:
+        event = await session.recv_event()
+        await websocket.send_json(_serialize_realtime_event(event))
+
+
+@router.websocket("/realtime")
+async def voice_realtime(websocket: WebSocket):
+    """Authenticated WebSocket bridge to the Addis realtime audio relay.
+
+    Client → server frames: binary PCM16 mono 16 kHz, or JSON
+    ``{"type": "audio", "data": "<base64 PCM16>"}`` (``{"type": "ping"}``
+    is answered with ``{"type": "pong"}``).
+    Server → client frames: ``{"type": "ready", "model": ...}``,
+    ``{"type": "response", "audio_b64": ..., "text": ..., ...}`` and
+    ``{"type": "error", "error": ...}``.
+    """
+    await websocket.accept()
+    try:
+        await _authenticate_websocket(websocket)
+    except AuthError as exc:
+        await _safe_ws_send_json(
+            websocket, {"type": "error", "code": exc.code, "error": exc.detail}
+        )
+        await _safe_ws_close(websocket, code=4401, reason=exc.code[:120])
+        return
+    except Exception as exc:
+        logger.warning("voice_realtime_auth_failed", error=str(exc))
+        await _safe_ws_send_json(websocket, {"type": "error", "error": str(exc)})
+        await _safe_ws_close(websocket, code=4401, reason="authentication failed")
+        return
+
+    session = None
+    try:
+        session = _create_realtime_session()
+        await session.connect()
+        await session.wait_ready(timeout=_REALTIME_READY_TIMEOUT)
+        await websocket.send_json({"type": "ready", "model": getattr(session, "model", None)})
+    except Exception as exc:
+        logger.warning("voice_realtime_connect_failed", error=str(exc))
+        await _safe_ws_send_json(websocket, {"type": "error", "error": str(exc)})
+        await _safe_ws_close(websocket, code=1011, reason="realtime unavailable")
+        await _close_realtime_session(session)
+        return
+
+    client_task = asyncio.create_task(_bridge_client_to_realtime(websocket, session))
+    provider_task = asyncio.create_task(_bridge_realtime_to_client(websocket, session))
+    try:
+        done, pending = await asyncio.wait(
+            {client_task, provider_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        for task in done:
+            if task.cancelled():
+                continue
+            exc = task.exception()
+            if exc is None or isinstance(exc, WebSocketDisconnect):
+                continue
+            logger.warning("voice_realtime_bridge_error", error=str(exc))
+            await _safe_ws_send_json(websocket, {"type": "error", "error": str(exc)})
+            await _safe_ws_close(websocket, code=1011, reason="realtime error")
+    finally:
+        for task in (client_task, provider_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(client_task, provider_task, return_exceptions=True)
+        await _close_realtime_session(session)
+        await _safe_ws_close(websocket, code=1000)

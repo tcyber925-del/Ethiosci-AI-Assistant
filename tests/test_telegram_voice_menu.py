@@ -1,10 +1,13 @@
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from src.telegram import bot
+from src.config import settings
+from src.telegram import bot, quiz_voice
 from src.telegram.keyboards import main_menu_keyboard, voice_menu_keyboard
 from src.voice.gateways.telegram import TelegramVoiceAdapter
 from src.voice.providers.types import SynthesisResult
+from telegram import Chat, Message, Update, User, Voice
 
 
 def _callbacks(markup):
@@ -154,3 +157,71 @@ class TestTelegramAdapterVoiceMetadata:
         adapter = TelegramVoiceAdapter(context, "om")
         request = adapter.build_request((b"audio", "Akkam"))
         assert request.metadata["voice_id"] == "om-bikila"
+
+
+def _voice_update(chat_id: int = 100, user_id: int = 200) -> Update:
+    return Update(
+        update_id=1,
+        message=Message(
+            message_id=10,
+            date=datetime.now(timezone.utc),
+            chat=Chat(id=chat_id, type="private"),
+            from_user=User(id=user_id, first_name="Test", is_bot=False),
+            voice=Voice(file_id="voice-file", file_unique_id="voice-unique", duration=2),
+        ),
+    )
+
+
+def _first_matching_handler(app, update):
+    """Mirror PTB Application.process_update: first matching handler per group."""
+    for handler in app.handlers[0]:
+        check = handler.check_update(update)
+        if check is not None and check is not False:
+            return handler, check
+    return None, None
+
+
+class TestQuizVoiceHandlerRegistration:
+    def _build_app(self, monkeypatch):
+        monkeypatch.setattr(settings, "telegram_bot_token", "123456:TESTTOKEN")
+        return bot.build_app()
+
+    def test_quiz_voice_handler_registered_before_general_voice_handler(self, monkeypatch):
+        app = self._build_app(monkeypatch)
+        handlers = app.handlers[0]
+        quiz_idx = next(
+            i
+            for i, handler in enumerate(handlers)
+            if handler.__class__.__name__ == "ConversationHandler"
+            and quiz_voice.QUIZ_ANSWERING in getattr(handler, "states", {})
+        )
+        general_voice_idx = next(
+            i
+            for i, handler in enumerate(handlers)
+            if getattr(handler, "callback", None) is bot.handle_voice_message
+        )
+        assert quiz_idx < general_voice_idx
+
+    def test_voice_answer_in_active_quiz_dispatches_to_quiz_handler(self, monkeypatch):
+        app = self._build_app(monkeypatch)
+        update = _voice_update()
+        quiz_handler = next(
+            handler
+            for handler in app.handlers[0]
+            if handler.__class__.__name__ == "ConversationHandler"
+            and quiz_voice.QUIZ_ANSWERING in getattr(handler, "states", {})
+        )
+        quiz_handler._conversations[quiz_handler._get_key(update)] = quiz_voice.QUIZ_ANSWERING
+
+        matched, check = _first_matching_handler(app, update)
+
+        assert matched is quiz_handler
+        assert check[2].callback is quiz_voice.handle_quiz_voice_answer
+
+    def test_voice_message_outside_quiz_reaches_general_voice_handler(self, monkeypatch):
+        app = self._build_app(monkeypatch)
+        update = _voice_update()
+
+        matched, _ = _first_matching_handler(app, update)
+
+        assert getattr(matched, "callback", None) is bot.handle_voice_message

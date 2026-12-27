@@ -1,3 +1,4 @@
+import re
 from typing import Any, Optional
 
 import structlog
@@ -35,7 +36,11 @@ def _quiz_audio_text(quiz_data: dict[str, Any], questions_data: list[dict[str, A
         if isinstance(options, str):
             options = [options]
         for letter, option in zip("ABCDEF", options, strict=False):
-            lines.append(f"{letter}) {option}")
+            option_text = str(option).strip()
+            if re.match(r"^[A-Fa-f]\s*[).:]\s*", option_text):
+                lines.append(option_text)
+            else:
+                lines.append(f"{letter}) {option_text}")
         if q.get("correct_answer"):
             lines.append(f"Answer: {q['correct_answer']}")
         if q.get("explanation"):
