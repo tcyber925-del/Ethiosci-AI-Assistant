@@ -71,6 +71,12 @@ excluded. Tests use in-memory SQLite (`tests/conftest.py`), so parallel workers
 do not share database state; a worker that deliberately runs Postgres-backed
 tests should use its own schema.
 
+## Continuation and evidence discipline
+
+On every resumed turn, run `status` and compare the ledger with the actual worker session result, worktree branch/head, PR state, and GitHub checks. The ledger records what the coordinator last observed; it does not independently prove that the work or deployment succeeded. Reconcile stale `working` entries from real evidence before dispatching anything new. Reuse the existing worker/issue/PR whenever possible.
+
+A gate result is meaningful only for the exact head SHA it tested. If the head changes after the gate, rerun it. Failed, skipped, timed-out, missing, or stale checks are not passing evidence. Use `INCONCLUSIVE` when the current commit or result cannot be established. Never print secrets in logs, issue bodies, or notifications.
+
 ## Gate and independent QA
 
 `gate --session <id>` is the coordinator's enforcement point: it creates a

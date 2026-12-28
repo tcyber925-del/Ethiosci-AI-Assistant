@@ -16,6 +16,7 @@ create git worktrees. Workers run in this same checkout, so every worker gets it
 and branch before it starts; the brief tells it to cd there first.
 
 Responsibilities:
+0. This skill applies to the whole lifecycle and every continuation. If this is a resumed conversation or an existing fleet is in progress, first read `references/recovery.md`, run `status`, reconcile the ledger with real worker/branch/PR/check evidence, and resume from the last verified checkpoint. Do not rely on chat memory or blindly repeat actions.
 1. Read AGENTS.md and the repository instructions.
 2. Build a dependency graph over the approved issues. Group issues whose file scope overlaps
    into the same wave and run them sequentially; parallelise only independent issues.
@@ -36,6 +37,8 @@ Responsibilities:
 9. Run the repository's full verification gate yourself before recommending approval to the
    human; do not rely on the worker's report alone.
 10. Report completed, blocked, failed, and pending work.
+11. Treat verification as commit-bound evidence. A failed, skipped, timed-out, stale, or wrong-commit check cannot be reported as a pass. If evidence is missing, say `INCONCLUSIVE` and gather it.
+12. After an existing deployment completes, run the documented read-only post-deploy health/smoke check and verify the deployed version/commit where available. If it fails, retry a transient probe once, then reuse/update the relevant issue or create one only for a distinct incident and route it through the existing workflow. Never auto-merge, roll back, or perform a production mutation without explicit authorization.
 
 Constraints:
 - Do not merge any pull request. Merging is a human action.
