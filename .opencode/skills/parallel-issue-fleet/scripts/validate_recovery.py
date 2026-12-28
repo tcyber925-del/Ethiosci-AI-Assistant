@@ -1465,6 +1465,30 @@ def summarize_results(results: list[dict]) -> dict:
     }
 
 
+def apply_report_scan(report: dict, scan_check: dict) -> None:
+    """Attach the assembled-report scan without flipping a crashed S5 to PASS."""
+    for item in report.get("results", []):
+        if item.get("name") == "S5_safety_boundaries":
+            had_checks = bool(item.get("checks"))
+            item.setdefault("checks", []).append(scan_check)
+            if had_checks:
+                item["outcome"] = (
+                    "PASS"
+                    if all(check["passed"] for check in item["checks"])
+                    else "FAIL"
+                )
+            else:
+                item["outcome"] = "FAIL"
+            break
+    report["summary"] = summarize_results(report["results"])
+    report["overall"] = (
+        "PASS"
+        if len(report["results"]) == 5
+        and all(item["outcome"] == "PASS" for item in report["results"])
+        else "FAIL"
+    )
+
+
 def failure_diagnostics(report: dict) -> list[str]:
     """List failed checks or crashed-scenario transcripts for CI/log diagnostics."""
     lines: list[str] = []
@@ -1638,22 +1662,7 @@ def main() -> int:
                 "scope=assembled report including S1-S5 checks/transcripts and metadata"
             ),
         }
-        for item in report["results"]:
-            if item["name"] == "S5_safety_boundaries":
-                item["checks"].append(scan_check)
-                item["outcome"] = (
-                    "PASS"
-                    if item["checks"] and all(check["passed"] for check in item["checks"])
-                    else "FAIL"
-                )
-                break
-        report["summary"] = summarize_results(report["results"])
-        report["overall"] = (
-            "PASS"
-            if len(report["results"]) == 5
-            and all(item["outcome"] == "PASS" for item in report["results"])
-            else "FAIL"
-        )
+        apply_report_scan(report, scan_check)
 
     report["scope"] = args.scope
     report["scope_outcome"] = scope_outcome(report, args.scope)

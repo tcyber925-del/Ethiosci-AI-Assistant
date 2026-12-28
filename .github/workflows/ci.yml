@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  RUFF_VERSION: "0.15.21"
-  MYPY_VERSION: "2.5.0"
-  PYTEST_VERSION: "9.0.3"
+  RUFF_VERSION: "0.16.4"
+  MYPY_VERSION: "2.3.1"
+  PYTEST_VERSION: "9.1.1"
   BANDIT_VERSION: "1.9.4"
 
 jobs:

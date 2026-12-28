@@ -446,6 +446,83 @@ def test_scope_outcome_fails_when_mixed_real_cli_scenario_crashes():
     assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "PASS"
 
 
+def test_crashed_s5_is_not_flipped_to_pass_by_report_scan():
+    report = {
+        "results": [
+            {
+                "name": "S1_resume_reconcile_cli",
+                "kind": "real_cli",
+                "executes_fleet_cli": True,
+                "outcome": "PASS",
+                "checks": [{"source": "fleet_cli", "label": "ok", "passed": True}],
+                "transcript": [],
+            },
+            {
+                "name": "S2_commit_bound_verification_mixed",
+                "kind": "mixed",
+                "executes_fleet_cli": True,
+                "outcome": "PASS",
+                "checks": [{"source": "fleet_cli", "label": "ok", "passed": True}],
+                "transcript": [],
+            },
+            {
+                "name": "S3_failure_recovery_mixed",
+                "kind": "mixed",
+                "executes_fleet_cli": True,
+                "outcome": "PASS",
+                "checks": [{"source": "fleet_cli", "label": "ok", "passed": True}],
+                "transcript": [],
+            },
+            {
+                "name": "S4_deploy_probe_policy_simulation",
+                "kind": "simulation",
+                "executes_fleet_cli": False,
+                "outcome": "PASS",
+                "checks": [
+                    {"source": "harness_simulation", "label": "ok", "passed": True}
+                ],
+                "transcript": [],
+            },
+            {
+                "name": "S5_safety_boundaries",
+                "kind": "mixed",
+                "executes_fleet_cli": True,
+                "outcome": "FAIL",
+                "checks": [],
+                "transcript": ["harness error: RuntimeError: boom"],
+            },
+        ]
+    }
+    scan_check = {
+        "label": "evidence contains no injected credential fixtures or production hostnames",
+        "passed": True,
+        "source": "static_check",
+        "evidence": "leaked_fixture_count=0; production_host_hits=0",
+    }
+    HARNESS_MODULE.apply_report_scan(report, scan_check)
+    s5 = next(item for item in report["results"] if item["name"] == "S5_safety_boundaries")
+    assert s5["outcome"] == "FAIL"
+    assert s5["checks"] == [scan_check]
+    assert report["overall"] == "FAIL"
+    assert report["summary"]["fleet_cli_scenarios"]["outcome"] == "FAIL"
+    assert report["summary"]["fleet_cli_scenarios"]["failed_scenarios"] == [
+        "S5_safety_boundaries:FAIL"
+    ]
+    assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "FAIL"
+    diagnostics = HARNESS_MODULE.failure_diagnostics(report)
+    assert any("S5_safety_boundaries: FAIL (no checks recorded)" in line for line in diagnostics)
+    assert any("harness error: RuntimeError: boom" in line for line in diagnostics)
+
+    # A normal S5 with existing checks is still recomputed from all checks.
+    report["results"][-1]["checks"] = [
+        {"source": "fleet_cli", "label": "ok", "passed": True}
+    ]
+    report["results"][-1]["outcome"] = "PASS"
+    HARNESS_MODULE.apply_report_scan(report, scan_check)
+    assert report["results"][-1]["outcome"] == "PASS"
+    assert report["overall"] == "PASS"
+
+
 def test_failure_diagnostics_lists_failed_checks_and_crashed_scenarios():
     report = {
         "results": [

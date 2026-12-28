@@ -118,16 +118,19 @@ CI validation coverage in `.github/workflows/ci.yml`:
 
 - `lint-typecheck` runs Ruff and Mypy on `src/` plus
   `validate_recovery.py` / `test_validate_recovery.py`, with pinned
-  `ruff==0.15.21` and `mypy==2.5.0`.
-- `skill-tests` installs pinned `pytest==9.0.3`, `ruff==0.15.21`,
-  `mypy==2.5.0`, and `bandit==1.9.4` (shared versions defined in workflow
+  `ruff==0.16.4` and `mypy==2.3.1`.
+- `skill-tests` installs pinned `pytest==9.1.1`, `ruff==0.16.4`,
+  `mypy==2.3.1`, and `bandit==1.9.4` (shared versions defined in workflow
   `env`); runs Ruff, Mypy, and Bandit on `validate_recovery.py` /
   `test_validate_recovery.py`; then runs
   `python -m pytest .opencode/skills/parallel-issue-fleet/tests/ -q`.
-  App requirements still pin `pytest==8.3.3`; the isolated skill-tests job
-  uses `9.0.3` because the harness tests only need pytest and `9.0.3` fixes
-  the advisory in `9.0.2`. Aligning the app test stack is deferred to avoid
-  expanding this validation PR.
+  Ruff, Mypy, and pytest pins match the versions resolved in `uv.lock`.
+  Other project toolchains are intentionally not changed in this validation
+  PR: `requirements.txt` still pins `pytest==8.3.3` for the
+  app test suite, and `.pre-commit-config.yaml` remains on `ruff v0.6.0`
+  (updating it could cause repo-wide formatting churn). The isolated
+  skill-tests job uses pytest `9.1.1` (advisory in `<=9.0.2` fixed in
+  `9.0.3`) and needs only stdlib + pytest.
 - `fleet-cli-validation` runs the harness with `--scope real-cli
   --output /tmp/fleet-recovery-report.json`. The `deploy` job's `needs`
   includes `fleet-cli-validation` (not `skill-tests`), so deployment is gated
@@ -137,6 +140,8 @@ CI validation coverage in `.github/workflows/ci.yml`:
   `--scope real-cli` gate. When any scenario fails, the harness also prints
   failed scenario/check labels and evidence (or crash transcripts) to stdout
   so CI logs show the failure detail even without downloading the JSON report.
+  The assembled-report scan is only allowed to recompute S5 from its checks
+  when S5 completed with existing checks; a crashed S5 stays `FAIL`.
 
 The JSON report includes per-check evidence and `source` tags, sanitized
 transcripts, scenario evidence boundaries, separated source summaries, scope
