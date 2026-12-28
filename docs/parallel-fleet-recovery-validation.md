@@ -106,6 +106,12 @@ python3 .opencode/skills/parallel-issue-fleet/scripts/validate_recovery.py \
   --scope real-cli --output /tmp/opencode/fleet-recovery-real-cli-report.json
 
 python3 -m pytest .opencode/skills/parallel-issue-fleet/tests/ -q
+
+# `.opencode/skills` is excluded from repo-wide Ruff; pass explicit paths.
+ruff check .opencode/skills/parallel-issue-fleet/scripts/validate_recovery.py \
+  .opencode/skills/parallel-issue-fleet/tests/test_validate_recovery.py
+mypy .opencode/skills/parallel-issue-fleet/scripts/validate_recovery.py \
+  .opencode/skills/parallel-issue-fleet/tests/test_validate_recovery.py
 ```
 
 CI validation coverage in `.github/workflows/ci.yml`:
@@ -113,7 +119,7 @@ CI validation coverage in `.github/workflows/ci.yml`:
 - `lint-typecheck` runs Ruff and Mypy on `src/` plus
   `validate_recovery.py` / `test_validate_recovery.py`, with pinned
   `ruff==0.15.21` and `mypy==2.5.0`.
-- `skill-tests` installs pinned `pytest==9.0.2`, `ruff==0.15.21`,
+- `skill-tests` installs pinned `pytest==9.0.3`, `ruff==0.15.21`,
   `mypy==2.5.0`, and `bandit==1.9.4`; runs Ruff, Mypy, and Bandit on
   `validate_recovery.py` / `test_validate_recovery.py`; then runs
   `python -m pytest .opencode/skills/parallel-issue-fleet/tests/ -q`.
