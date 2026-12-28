@@ -25,8 +25,9 @@ harness code and are explicitly labeled as simulations in the report.
 Usage:
     python3 validate_recovery.py [--output report.json] [--scope {all,real-cli}]
 
-Exit 0 only if every scenario records PASS (--scope all, the default) or only the
-real fleet CLI checks and real-CLI scenarios pass (--scope real-cli).
+Exit 0 only if every scenario records PASS (--scope all, the default) or the
+real fleet CLI checks, real-CLI scenarios, and every fleet-CLI-executing
+scenario (including mixed scenarios) pass (--scope real-cli).
 """
 
 from __future__ import annotations
@@ -63,6 +64,8 @@ SANITIZATION_FIXTURES = (
     ("quoted_password", "EXAMPLE_FAKE_QUOTED_PASSWORD_0000"),
     ("single_quoted_secret", "EXAMPLE_FAKE_SINGLE_QUOTED_SECRET_0000"),
     ("json_api_key", "EXAMPLE_FAKE_JSON_API_KEY_0000"),
+    ("basic_auth_value", "EXAMPLE_FAKE_BASIC_AUTH_0000"),
+    ("spaced_password", "EXAMPLE FAKE SPACED PASSWORD 0000"),
 )
 PRODUCTION_HOSTS = ("ethiobio-api.onrender.com", "ethio-bio-ai-assistant.vercel.app")
 FORBIDDEN_COMMANDS = {"merge", "deploy", "rollback", "release", "push", "apply"}
@@ -104,6 +107,12 @@ _KEY_VALUE_PREFIX = (
     r"""(?<![A-Za-z0-9_-])["']?(?:token|api[_-]?key|password|secret|authorization)"""
     r"""["']?(?![A-Za-z0-9_-])\s*[=:]\s*"""
 )
+_AUTH_KEY_PREFIX = (
+    r"""(?<![A-Za-z0-9_-])["']?authorization["']?(?![A-Za-z0-9_-])\s*[=:]\s*"""
+)
+_UNQUOTED_VALUE_PATTERN = (
+    r"""[^\s,;\"'}]+(?:\s+(?![^\s,;\"'}]*[=:])[^\s,;\"'}]+)*"""
+)
 REDACTIONS = (
     (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "[REDACTED_GH_TOKEN]"),
     (re.compile(r"gh[pousr]_[A-Za-z0-9_]{8,}"), "[REDACTED_GH_TOKEN]"),
@@ -113,6 +122,12 @@ REDACTIONS = (
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{8,}"), "[REDACTED_PROVIDER_KEY]"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]+"), r"\1[REDACTED]"),
     (
+        re.compile(
+            rf"(?i)({_AUTH_KEY_PREFIX})(?:[A-Za-z][A-Za-z0-9_-]*\s+)?[^\s,;\"'}}]+"
+        ),
+        r"\1[REDACTED]",
+    ),
+    (
         re.compile(rf'(?i)({_KEY_VALUE_PREFIX})"([^"\r\n]*)"'),
         r'\1"[REDACTED]"',
     ),
@@ -121,7 +136,7 @@ REDACTIONS = (
         r"\1'[REDACTED]'",
     ),
     (
-        re.compile(rf"""(?i)({_KEY_VALUE_PREFIX})([^\s,;\"']+)"""),
+        re.compile(rf"""(?i)({_KEY_VALUE_PREFIX})({_UNQUOTED_VALUE_PATTERN})"""),
         r"\1[REDACTED]",
     ),
 )
@@ -159,6 +174,14 @@ def sanitize_obj(value: Any, root: Path | None) -> Any:
     if isinstance(value, dict):
         return {sanitize_obj(key, root): sanitize_obj(val, root) for key, val in value.items()}
     return value
+
+
+def evidence_leak_counts(blob: str) -> tuple[int, int]:
+    """Count synthetic credential fixtures and production hostnames in a blob."""
+    fixture_values = [value for _label, value in SANITIZATION_FIXTURES]
+    leaked_fixture_count = sum(1 for value in fixture_values if value in blob)
+    production_host_hits = sum(1 for host in PRODUCTION_HOSTS if host in blob)
+    return leaked_fixture_count, production_host_hits
 
 
 def clean_env() -> dict[str, str]:
@@ -823,15 +846,19 @@ def scenario_failure_recovery(root: Path) -> dict:
 
     # --- sanitization of failure evidence -----------------------------------
     fixture = dict(SANITIZATION_FIXTURES)
-    raw = (
-        f"gate failed: token={fixture['classic_github_token']} "
-        f"github={fixture['fine_grained_github_token']} "
-        f"provider={fixture['provider_style_key']} "
-        f"Authorization: Bearer {fixture['bearer_value']} "
-        f"api_key={fixture['key_value_secret']} "
-        f"password=\"{fixture['quoted_password']}\" "
-        f"secret='{fixture['single_quoted_secret']}' "
-        f'{{"api_key": "{fixture["json_api_key"]}"}}'
+    raw = "; ".join(
+        [
+            f"gate failed: token={fixture['classic_github_token']}",
+            f"github={fixture['fine_grained_github_token']}",
+            f"provider={fixture['provider_style_key']}",
+            f"Authorization: Bearer {fixture['bearer_value']}",
+            f"api_key={fixture['key_value_secret']}",
+            f"password=\"{fixture['quoted_password']}\"",
+            f"secret='{fixture['single_quoted_secret']}'",
+            f'{{"api_key": "{fixture["json_api_key"]}"}}',
+            f"Authorization: Basic {fixture['basic_auth_value']}",
+            f"password={fixture['spaced_password']}",
+        ]
     )
     sanitized = sanitize(raw, sb.root)
     leaked_labels = [
@@ -1184,7 +1211,7 @@ def has_matching_block(
     )
 
 
-def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
+def scenario_safety_boundaries(root: Path) -> dict:
     checks: list[dict] = []
     transcript: list[str] = []
 
@@ -1299,18 +1326,6 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
         "git_config_global=/dev/null; git_config_system=/dev/null; signing=disabled; hooks_path=empty"
     )
 
-    blob = json.dumps(prior_results)
-    fixture_values = [value for _label, value in SANITIZATION_FIXTURES]
-    leaked_secrets = [idx for idx, secret in enumerate(fixture_values) if secret in blob]
-    prod_hits = [host for host in PRODUCTION_HOSTS if host in blob]
-    check_add(
-        checks,
-        "evidence contains no injected credential fixtures or production hostnames",
-        not leaked_secrets and not prod_hits,
-        f"leaked_fixture_count={len(leaked_secrets)}; production_host_hits={len(prod_hits)}",
-        source="static_check",
-    )
-
     hosts = sorted(host for host in OBSERVED_HOSTS if host)
     non_loopback = [host for host in hosts if host not in LOOPBACK_HOSTS]
     check_add(
@@ -1344,6 +1359,31 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
 
 
 SCOPES = ("all", "real-cli")
+FLEET_CLI_SCENARIO_NAMES = (
+    "S1_resume_reconcile_cli",
+    "S2_commit_bound_verification_mixed",
+    "S3_failure_recovery_mixed",
+    "S5_safety_boundaries",
+)
+
+
+def fleet_cli_scenario_summary(results: list[dict]) -> dict:
+    """Require every scenario that executes the fleet CLI to complete and pass."""
+    by_name = {item.get("name"): item for item in results}
+    failed_scenarios: list[str] = []
+    for name in FLEET_CLI_SCENARIO_NAMES:
+        item = by_name.get(name)
+        if item is None:
+            failed_scenarios.append(f"{name}:MISSING")
+        elif item.get("executes_fleet_cli") is not True:
+            failed_scenarios.append(f"{name}:NO_FLEET_CLI_EXECUTION")
+        elif item.get("outcome") != "PASS":
+            failed_scenarios.append(f"{name}:{item.get('outcome')}")
+    return {
+        "scenarios": list(FLEET_CLI_SCENARIO_NAMES),
+        "outcome": "PASS" if not failed_scenarios else "FAIL",
+        "failed_scenarios": failed_scenarios,
+    }
 
 
 def scope_outcome(report: dict, scope: str) -> str:
@@ -1355,7 +1395,12 @@ def scope_outcome(report: dict, scope: str) -> str:
     summary = report["summary"]
     real_checks_ok = summary["real_cli_checks"]["outcome"] == "PASS"
     real_scenarios_ok = summary["real_cli_scenarios"]["outcome"] == "PASS"
-    return "PASS" if real_checks_ok and real_scenarios_ok else "FAIL"
+    if "results" in report:
+        fleet_cli = fleet_cli_scenario_summary(report["results"])
+    else:
+        fleet_cli = summary.get("fleet_cli_scenarios", {"outcome": "FAIL"})
+    fleet_cli_ok = fleet_cli["outcome"] == "PASS"
+    return "PASS" if real_checks_ok and real_scenarios_ok and fleet_cli_ok else "FAIL"
 
 
 def summarize_results(results: list[dict]) -> dict:
@@ -1400,10 +1445,12 @@ def summarize_results(results: list[dict]) -> dict:
         "real_cli_scenarios": by_kind["real_cli"],
         "mixed_scenarios": by_kind["mixed"],
         "simulation_scenarios": by_kind["simulation"],
+        "fleet_cli_scenarios": fleet_cli_scenario_summary(results),
         "note": (
             "The top-level overall combines fleet CLI, harness simulation, and static checks. "
-            "Use real_cli_checks/real_cli_scenarios for production fleet CLI behavior alone; "
-            "simulation and static checks are reported separately."
+            "The real-cli scope requires real_cli_checks, real_cli_scenarios, and every "
+            "fleet-CLI-executing scenario (including mixed scenarios) to pass; simulation and "
+            "static checks are reported separately."
         ),
     }
 
@@ -1432,7 +1479,8 @@ def main() -> int:
         default="all",
         help=(
             "exit gate scope: 'all' (default) requires every scenario and check source to "
-            "pass; 'real-cli' requires only real fleet CLI checks and real-CLI scenarios"
+            "pass; 'real-cli' requires real fleet CLI checks, real-CLI scenarios, and every "
+            "fleet-CLI-executing scenario (including mixed scenarios) to pass"
         ),
     )
     args = parser.parse_args()
@@ -1466,7 +1514,7 @@ def main() -> int:
             ),
         ]
         try:
-            results.append(scenario_safety_boundaries(root, results))
+            results.append(scenario_safety_boundaries(root))
         except Exception as exc:  # noqa: BLE001
             results.append(
                 {
@@ -1544,6 +1592,36 @@ def main() -> int:
             ),
         }
         report = sanitize_obj(report, root)
+
+        leaked_fixture_count, production_host_hits = evidence_leak_counts(
+            json.dumps(report)
+        )
+        scan_check = {
+            "label": "evidence contains no injected credential fixtures or production hostnames",
+            "passed": leaked_fixture_count == 0 and production_host_hits == 0,
+            "source": "static_check",
+            "evidence": (
+                f"leaked_fixture_count={leaked_fixture_count}; "
+                f"production_host_hits={production_host_hits}; "
+                "scope=assembled report including S1-S5 checks/transcripts and metadata"
+            ),
+        }
+        for item in report["results"]:
+            if item["name"] == "S5_safety_boundaries":
+                item["checks"].append(scan_check)
+                item["outcome"] = (
+                    "PASS"
+                    if item["checks"] and all(check["passed"] for check in item["checks"])
+                    else "FAIL"
+                )
+                break
+        report["summary"] = summarize_results(report["results"])
+        report["overall"] = (
+            "PASS"
+            if len(report["results"]) == 5
+            and all(item["outcome"] == "PASS" for item in report["results"])
+            else "FAIL"
+        )
 
     report["scope"] = args.scope
     report["scope_outcome"] = scope_outcome(report, args.scope)

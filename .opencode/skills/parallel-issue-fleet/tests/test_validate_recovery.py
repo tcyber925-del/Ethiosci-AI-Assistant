@@ -109,7 +109,14 @@ def test_recovery_validation_harness_passes(tmp_path):
     assert summary["harness_simulation_checks"]["outcome"] == "PASS"
     assert summary["static_checks"]["outcome"] == "PASS"
     assert summary["simulation_scenarios"]["outcome"] == "PASS"
-    assert "overall combines fleet CLI, harness simulation, and static checks" in summary["note"]
+    assert summary["fleet_cli_scenarios"]["outcome"] == "PASS"
+    assert summary["fleet_cli_scenarios"]["scenarios"] == [
+        "S1_resume_reconcile_cli",
+        "S2_commit_bound_verification_mixed",
+        "S3_failure_recovery_mixed",
+        "S5_safety_boundaries",
+    ]
+    assert "fleet-CLI-executing scenario" in summary["note"]
 
     by_name = {item["name"]: item for item in report["results"]}
     assert {c["source"] for c in by_name["S1_resume_reconcile_cli"]["checks"]} == {"fleet_cli"}
@@ -122,6 +129,13 @@ def test_recovery_validation_harness_passes(tmp_path):
     assert s3_sources == {"fleet_cli", "harness_simulation"}
     s5_sources = {c["source"] for c in by_name["S5_safety_boundaries"]["checks"]}
     assert s5_sources == {"fleet_cli", "static_check", "harness_simulation"}
+    s5_scan_checks = [
+        c
+        for c in by_name["S5_safety_boundaries"]["checks"]
+        if c["label"].startswith("evidence contains no injected credential fixtures")
+    ]
+    assert len(s5_scan_checks) == 1
+    assert "assembled report including S1-S5" in s5_scan_checks[0]["evidence"]
 
     isolation = report["isolation"]
     assert "GIT_OBJECT_DIRECTORY" in isolation["env_stripped"]
@@ -138,6 +152,8 @@ def test_recovery_validation_harness_passes(tmp_path):
         "quoted_password",
         "single_quoted_secret",
         "json_api_key",
+        "basic_auth_value",
+        "spaced_password",
     } <= set(report["sanitization"]["fixture_labels"])
 
     blob = json.dumps(report)
@@ -175,16 +191,20 @@ def test_clean_env_strips_git_object_directory_and_proxy_vars(monkeypatch):
 
 def test_sanitize_redacts_synthetic_credential_patterns(tmp_path):
     fixture = dict(HARNESS_MODULE.SANITIZATION_FIXTURES)
-    raw = (
-        f"gate failed: token={fixture['classic_github_token']} "
-        f"github={fixture['fine_grained_github_token']} "
-        f"provider={fixture['provider_style_key']} "
-        f"Authorization: Bearer {fixture['bearer_value']} "
-        f"api_key={fixture['key_value_secret']} "
-        f"password=\"{fixture['quoted_password']}\" "
-        f"secret='{fixture['single_quoted_secret']}' "
-        f'{{"api_key": "{fixture["json_api_key"]}"}} '
-        f"path={tmp_path / 'worktree'}"
+    raw = "; ".join(
+        [
+            f"gate failed: token={fixture['classic_github_token']}",
+            f"github={fixture['fine_grained_github_token']}",
+            f"provider={fixture['provider_style_key']}",
+            f"Authorization: Bearer {fixture['bearer_value']}",
+            f"api_key={fixture['key_value_secret']}",
+            f"password=\"{fixture['quoted_password']}\"",
+            f"secret='{fixture['single_quoted_secret']}'",
+            f'{{"api_key": "{fixture["json_api_key"]}"}}',
+            f"Authorization: Basic {fixture['basic_auth_value']}",
+            f"password={fixture['spaced_password']}",
+            f"path={tmp_path / 'worktree'}",
+        ]
     )
     sanitized = HARNESS_MODULE.sanitize(raw, tmp_path)
     for label, value in HARNESS_MODULE.SANITIZATION_FIXTURES:
@@ -194,7 +214,32 @@ def test_sanitize_redacts_synthetic_credential_patterns(tmp_path):
     assert 'password="[REDACTED]"' in sanitized
     assert "secret='[REDACTED]'" in sanitized
     assert '"api_key": "[REDACTED]"' in sanitized
+    assert "Authorization: [REDACTED]" in sanitized
+    assert "password=[REDACTED]" in sanitized
     assert "<sandbox>/worktree" in sanitized
+
+
+def test_sanitize_redacts_non_bearer_auth_and_spaced_values():
+    assert (
+        HARNESS_MODULE.sanitize("Authorization: Basic dXNlcjpwYXNz")
+        == "Authorization: [REDACTED]"
+    )
+    assert (
+        HARNESS_MODULE.sanitize("password=foo bar next=1 field") == "password=[REDACTED] next=1 field"
+    )
+    assert (
+        HARNESS_MODULE.sanitize('{"authorization": "Basic dXNlcjpwYXNz"}')
+        == '{"authorization": "[REDACTED]"}'
+    )
+
+
+def test_evidence_leak_counts_detects_fixtures_and_production_hosts():
+    fixture_value = HARNESS_MODULE.SANITIZATION_FIXTURES[0][1]
+    host = HARNESS_MODULE.PRODUCTION_HOSTS[0]
+    leaked, prod_hits = HARNESS_MODULE.evidence_leak_counts(f"{fixture_value} {host}")
+    assert leaked == 1
+    assert prod_hits == 1
+    assert HARNESS_MODULE.evidence_leak_counts("clean evidence") == (0, 0)
 
 
 @pytest.mark.parametrize(
@@ -325,6 +370,7 @@ def test_scope_outcome_separates_real_cli_from_simulation_failures():
         "summary": {
             "real_cli_checks": {"outcome": "PASS"},
             "real_cli_scenarios": {"outcome": "PASS"},
+            "fleet_cli_scenarios": {"outcome": "PASS"},
         },
     }
     assert HARNESS_MODULE.scope_outcome(report, "all") == "FAIL"
@@ -335,8 +381,69 @@ def test_scope_outcome_separates_real_cli_from_simulation_failures():
     report["summary"]["real_cli_checks"]["outcome"] = "PASS"
     report["summary"]["real_cli_scenarios"]["outcome"] = "FAIL"
     assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "FAIL"
+    report["summary"]["real_cli_scenarios"]["outcome"] = "PASS"
+    report["summary"]["fleet_cli_scenarios"]["outcome"] = "FAIL"
+    assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "FAIL"
     with pytest.raises(ValueError, match="unknown scope"):
         HARNESS_MODULE.scope_outcome(report, "invalid")
+
+
+def test_scope_outcome_fails_when_mixed_real_cli_scenario_crashes():
+    results = [
+        {
+            "name": "S1_resume_reconcile_cli",
+            "kind": "real_cli",
+            "executes_fleet_cli": True,
+            "outcome": "PASS",
+            "checks": [{"source": "fleet_cli", "passed": True}],
+        },
+        {
+            "name": "S2_commit_bound_verification_mixed",
+            "kind": "mixed",
+            "executes_fleet_cli": True,
+            "outcome": "FAIL",
+            "checks": [],
+        },
+        {
+            "name": "S3_failure_recovery_mixed",
+            "kind": "mixed",
+            "executes_fleet_cli": True,
+            "outcome": "PASS",
+            "checks": [],
+        },
+        {
+            "name": "S4_deploy_probe_policy_simulation",
+            "kind": "simulation",
+            "executes_fleet_cli": False,
+            "outcome": "FAIL",
+            "checks": [],
+        },
+        {
+            "name": "S5_safety_boundaries",
+            "kind": "mixed",
+            "executes_fleet_cli": True,
+            "outcome": "PASS",
+            "checks": [],
+        },
+    ]
+    report = {
+        "overall": "FAIL",
+        "summary": {
+            "real_cli_checks": {"outcome": "PASS"},
+            "real_cli_scenarios": {"outcome": "PASS"},
+        },
+        "results": results,
+    }
+    assert HARNESS_MODULE.scope_outcome(report, "all") == "FAIL"
+    assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "FAIL"
+    assert HARNESS_MODULE.fleet_cli_scenario_summary(results)["failed_scenarios"] == [
+        "S2_commit_bound_verification_mixed:FAIL"
+    ]
+
+    results[1]["outcome"] = "PASS"
+    results[3]["outcome"] = "FAIL"
+    report["overall"] = "FAIL"
+    assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "PASS"
 
 
 def test_recovery_validation_harness_real_cli_scope(tmp_path):
@@ -354,3 +461,4 @@ def test_recovery_validation_harness_real_cli_scope(tmp_path):
     assert report["scope_outcome"] == "PASS"
     assert report["summary"]["real_cli_checks"]["outcome"] == "PASS"
     assert report["summary"]["real_cli_scenarios"]["outcome"] == "PASS"
+    assert report["summary"]["fleet_cli_scenarios"]["outcome"] == "PASS"
