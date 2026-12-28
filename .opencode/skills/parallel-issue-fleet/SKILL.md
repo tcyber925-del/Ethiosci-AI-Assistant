@@ -1,6 +1,6 @@
 ---
 name: Parallel Issue Fleet
-description: Use when the user asks to run multiple agents in parallel, spin up workers for several issues, orchestrate a coordinator and workers, dispatch one conversation per issue, fan out GitHub or Linear issues to agents, or wants several coding tasks worked at the same time with separate branches and worktrees. Also use when a coordinator conversation must launch, monitor, review, or clean up worker conversations.
+description: Use when the user asks to run multiple agents in parallel, spin up workers for several issues, orchestrate a coordinator and workers, dispatch a conversation per issue, fan out GitHub or Linear issues to agents, or wants coding tasks worked in separate branches and worktrees. Also use when continuing or resuming an existing fleet session, recovering failed work, verifying a PR/CI result, checking deployment health after an existing deploy, or launching, monitoring, reviewing, or cleaning up worker conversations.
 ---
 
 # Parallel Issue Fleet
@@ -35,6 +35,18 @@ in that directory; set `FLEET_LEDGER` to move it. Worktrees default to
 
 The end-to-end checklist is `references/workflow.md`. The sections below explain
 why each step exists.
+
+## Mandatory continuation rule
+
+This skill governs the **whole lifecycle**, not only the first dispatch. If a fleet task is already underway, the conversation resumes after a pause, or a worker/CI/deployment reports a failure, re-enter this skill before taking the next action. Do not rely on chat history or memory to infer state.
+
+1. Read `references/recovery.md` and the relevant repository instructions.
+2. Run `python3 scripts/opencode_fleet.py status`; inspect the ledger and reconcile each live worker with its actual session result, branch/worktree, PR, and checks.
+3. Identify the last **verified** lifecycle checkpoint and the next incomplete checkpoint. Do not repeat completed actions blindly or skip an unverified step.
+4. Record the outcome with the existing commands and continue the same issue/worker where possible. Do not create a replacement worker, issue, or PR merely because the conversation resumed.
+5. If the evidence is missing, stale, contradictory, or tied to another commit, mark the step inconclusive and gather fresh evidence. Never turn unknown into success.
+
+The ledger is coordination state, not proof that a worker, PR, or deployment actually succeeded. Confirm both recorded state and the underlying Git/GitHub/runtime evidence.
 
 ### 1. Plan
 
@@ -221,6 +233,7 @@ Reference files:
 
 - `references/workflow.md` - end-to-end checklist: preflight, dispatch,
   isolation, review, rerun, integrate, cleanup.
+- `references/recovery.md` - continuation, failure recovery, commit-bound verification, CI/PR review, and post-deployment checks.
 - `references/opencode.md` - how the fleet maps onto OpenCode subagents,
   worktrees, and this repository's gate.
 - `references/prompts.md` - coordinator and review prompts, ready to adapt.
