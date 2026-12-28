@@ -77,6 +77,8 @@ select = ["E", "F", "I", "N", "W", "B", "C4", "PT", "S"]
 "alembic/*" = ["E501", "E402"]
 "evaluation/*" = ["E501", "F841"]
 "scripts/*" = ["E501", "E402", "E701", "F841", "F821", "E741", "N806"]
+".opencode/skills/parallel-issue-fleet/scripts/validate_recovery.py" = ["E501", "S310", "S603", "S607"]
+".opencode/skills/parallel-issue-fleet/tests/test_validate_recovery.py" = ["E501", "S101", "S108", "S603"]
 
 [tool.mypy]
 python_version = "3.12"

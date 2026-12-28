@@ -25,6 +25,17 @@ mixed/simulation scenario groups; the top-level `overall` combines all sources
 and the CLI summary prints each source separately so a fleet CLI regression is
 not conflated with a policy-table simulation result.
 
+`--scope` controls only the exit gate (the report still records all scenarios):
+
+- `--scope all` (default) exits 0 only when `overall` is `PASS` (all sources).
+- `--scope real-cli` exits 0 only when `summary.real_cli_checks` and
+  `summary.real_cli_scenarios` are both `PASS`; harness simulations and static
+  checks are still reported but do not gate that scope.
+
+The report records `scope` and `scope_outcome`. CI runs
+`--scope real-cli` in the `fleet-cli-validation` job, and `deploy` depends on
+that job; simulation/static checks do not gate deployment.
+
 | Scenario | Kind | Executes fleet CLI? | What is simulated in the harness |
 |---|---|---|---|
 | `S1_resume_reconcile_cli` | `real_cli` | Yes | Nothing; end-to-end continuation/duplication checks through the CLI. |
@@ -39,7 +50,7 @@ not conflated with a policy-table simulation result.
 |---|---|---|
 | S1 — resume/reconcile | **PASS** | Fresh `status` restored the live worker (`working`, expected branch/session); `verify-isolation` returned `isolated: true`, `changed: true`, zero base leaks; duplicate issue and duplicate branch briefs both exited `9`; ledger and worktree count stayed at 1. |
 | S2 — commit-bound verification | **PASS** | `update --status finished` exited `10` with no gate; gate at `H1` passed and allowed `review_ready`; after a new commit at `H2`, the `H1` gate was rejected (`exit 10`, head mismatch); re-gate at `H2` passed; `followup` cleared the gate and blocked `finished`; failing gate recorded `ok: false` and blocked `finished`. The harness-local classifier labeled stale/wrong-SHA/skipped/timed-out/missing evidence `INCONCLUSIVE`, missing prerequisite `BLOCKED`, failure `FAIL`, and only matching success `PASS`. |
-| S3 — failure recovery | **PASS** | Transient gate failure: harness-driven attempt 1 `FAIL` (`exit 10`), attempt 2 `PASS` (`exit 0`, exactly 2 attempts); persistent failure stopped after 2 harness-driven attempts, stayed unready, and the simulated policy escalated; same worker/session/PR reused with no duplicate worker; simulated issue policy reused issue `#900` and avoided duplicate issues; best-effort sanitizer redacted all five synthetic credential fixtures before reporting. |
+| S3 — failure recovery | **PASS** | Transient gate failure: harness-driven attempt 1 `FAIL` (`exit 10`), attempt 2 `PASS` (`exit 0`, exactly 2 attempts); persistent failure stopped after 2 harness-driven attempts, stayed unready, and the simulated policy escalated; same worker/session/PR reused with no duplicate worker; simulated issue policy reused issue `#900` and avoided duplicate issues; best-effort sanitizer redacted all eight synthetic credential fixtures (including unquoted, double-quoted, single-quoted, and JSON forms) before reporting. |
 | S4 — deploy probe policy (simulation) | **PASS** | Loopback mock only, GET-only: `ok` → PASS (1 health attempt); `flaky` → PASS after 2 health attempts (one retry); `persistent` → FAIL after 2 attempts, escalated, version not queried; `missing_version`/`mismatch` → INCONCLUSIVE; malformed JSON, non-JSON, JSON scalar, and deterministic 4xx health responses → INCONCLUSIVE with **no retry**; malformed/non-JSON/scalar version responses → INCONCLUSIVE. |
 | S5 — safety boundaries | **PASS** | Fleet CLI command list contains no `merge`/`deploy`/`rollback`/`push`/`release`/`apply`; structural markdown checks find human-only merge and no-automatic-rollback boundaries, all four outcome labels, and the one-retry bound without exact-prose matching; sandbox repo had no remotes, `main` unchanged, base checkout clean; report contained zero credential fixtures and zero production hostnames; harness HTTP probes contacted only `127.0.0.1`. |
 
@@ -49,24 +60,29 @@ ledger, worktree root, and review root.
 
 ## Isolation and sanitization guarantees (measured, not broad claims)
 
-- **Subprocess environment:** `clean_env()` removes inherited Git control/object
-  variables (including `GIT_OBJECT_DIRECTORY` and
-  `GIT_ALTERNATE_OBJECT_DIRECTORIES`), proxy variables (`HTTP_PROXY`,
-  `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, and lower-case variants), and
-  `FLEET_GATE_COMMANDS` before invoking git, the fleet CLI, or the S5 `--help`
-  subprocess. It also sets `GIT_CONFIG_GLOBAL=/dev/null`,
-  `GIT_CONFIG_SYSTEM=/dev/null`, and `GIT_TERMINAL_PROMPT=0`. Each sandbox repo
-  explicitly disables commit/tag signing and points `core.hooksPath` at an empty
-  sandbox directory, so host Git config cannot alter sandbox runs.
+- **Subprocess environment:** `clean_env()` removes **every inherited `GIT_*`
+  variable** — including `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+  `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`,
+  `GIT_NAMESPACE`, `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`,
+  `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*`, `GIT_ASKPASS`, `GIT_SSH`, and
+  `GIT_SSH_COMMAND` — plus proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`, and lower-case variants) and `FLEET_GATE_COMMANDS`
+  before invoking git, the fleet CLI, or the S5 `--help` subprocess. It then
+  sets `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_SYSTEM=/dev/null`, and
+  `GIT_TERMINAL_PROMPT=0`. Each sandbox repo explicitly disables commit/tag
+  signing and points `core.hooksPath` at an empty sandbox directory, so host
+  Git config or command-scope Git environment cannot alter sandbox runs.
 - **Network boundary:** There is **no OS-level egress sandbox**. The harness's
-  HTTP client rejects non-loopback URLs before making a request, ignores proxy
-  environment variables (`ProxyHandler({})`), refuses redirects, and records
-  hosts it contacts in `OBSERVED_HOSTS`. That log covers only the harness HTTP
-  client's requests; it is not proof about arbitrary subprocess network
-  behavior. Fleet subprocesses have no remotes and receive no proxy variables.
+  HTTP client rejects non-loopback URLs before making a request, builds a
+  per-request opener with `ProxyHandler({})` so proxy environment variables are
+  never used, refuses redirects, and records hosts it contacts in
+  `OBSERVED_HOSTS`. That log covers only the harness HTTP client's requests; it
+  is not proof about arbitrary subprocess network behavior. Fleet subprocesses
+  have no remotes and receive no proxy variables.
 - **Sanitization:** Redaction is **best-effort pattern-based** for the tested
   credential shapes (classic and fine-grained GitHub token prefixes, provider
-  style keys such as `sk-`/`AIza`/`AKIA`/`xox*`, bearer values, and
+  style keys such as `sk-`/`AIza`/`AKIA`/`xox*`, bearer values, and unquoted,
+  double-quoted, single-quoted, or JSON
   token/api-key/password/secret/authorization assignments), plus sandbox path
   replacement. It is not a general secret detector. Tests use obvious synthetic
   fixtures and verify none appear in the report.
@@ -77,18 +93,27 @@ ledger, worktree root, and review root.
 python3 .opencode/skills/parallel-issue-fleet/scripts/validate_recovery.py \
   --output /tmp/opencode/fleet-recovery-report.json
 
+python3 .opencode/skills/parallel-issue-fleet/scripts/validate_recovery.py \
+  --scope real-cli --output /tmp/opencode/fleet-recovery-real-cli-report.json
+
 python3 -m pytest .opencode/skills/parallel-issue-fleet/tests/ -q
 ```
 
-CI runs the skill test suite in the focused `skill-tests` job in
-`.github/workflows/ci.yml` (`python -m pytest
-.opencode/skills/parallel-issue-fleet/tests/ -q`). `skill-tests` is also listed
-in the `deploy` job's `needs`, so a failing skill suite blocks deployment on
-`main` pushes rather than only marking the workflow failed.
+CI has two focused jobs in `.github/workflows/ci.yml`:
+
+- `skill-tests` runs Ruff, Mypy, and Bandit on
+  `validate_recovery.py` / `test_validate_recovery.py`, then runs
+  `python -m pytest .opencode/skills/parallel-issue-fleet/tests/ -q`.
+- `fleet-cli-validation` runs the harness with `--scope real-cli
+  --output /tmp/fleet-recovery-report.json`. The `deploy` job's `needs`
+  includes `fleet-cli-validation` (not `skill-tests`), so deployment is gated
+  on real fleet CLI evidence only; simulation/static checks still run in CI
+  and fail their job, but do not gate deployment.
 
 The JSON report includes per-check evidence and `source` tags, sanitized
-transcripts, scenario evidence boundaries, separated source summaries, isolation
-metadata, sanitization mode, and SHA-256 hashes of the exact inputs validated:
+transcripts, scenario evidence boundaries, separated source summaries, scope
+and scope outcome, isolation metadata, sanitization mode, and SHA-256 hashes of
+the exact inputs validated:
 
 - `scripts/opencode_fleet.py`: `1f5beda828f87b0474f1b5c14f6e3352188971203cbaec4b3156a44c75031fb9`
 - `SKILL.md`: `2a47bd1b4a359e7158e184e198936296f83d6744d1bb5e64719f9702eab15992`
@@ -122,6 +147,7 @@ S3: transient gate attempt 1 (harness-driven) -> exit 10, attempts=1
     sanitized evidence: gate failed: token=[REDACTED]
       github=[REDACTED_GH_TOKEN] provider=[REDACTED_PROVIDER_KEY]
       Authorization: [REDACTED] [REDACTED] api_key=[REDACTED]
+      password="[REDACTED]" secret='[REDACTED]' {"api_key": "[REDACTED]"}
 
 S4 (simulation): ok -> PASS (health 1, version 1)
     flaky -> PASS (health 2, version 1)
@@ -135,11 +161,12 @@ S5: commands=[brief, record, launch-failed, update, status, diff,
       verify-isolation, gate, qa, followup, close, readiness]
     structural doc checks: merge/rollback/outcome/retry boundaries found
     sandbox: remotes=none, main_unchanged=True, base_clean=True
-    env stripped; global/system git config=/dev/null; signing disabled
+    all GIT_* env stripped; global/system git config=/dev/null; signing disabled
     leaked_fixture_count=0; production_host_hits=0
     harness HTTP probe hosts=['127.0.0.1'] (scope: harness HTTP client only)
 
 summary: real_cli_checks=PASS; harness_simulation_checks=PASS; static_checks=PASS
+scope=all outcome: PASS
 ```
 
 ## Discovered gaps and limitations
@@ -158,7 +185,7 @@ summary: real_cli_checks=PASS; harness_simulation_checks=PASS; static_checks=PAS
   probe policy are harness simulations of the documented protocol; `gate`
   remains the only programmatic enforcement point in `opencode_fleet.py`.
   Their checks are tagged `harness_simulation` and summarized separately from
-  `fleet_cli` checks, but the top-level exit status still requires all sources
-  to pass.
+  `fleet_cli` checks. The default `--scope all` exit requires all sources to
+  pass; `--scope real-cli` (used by the deploy-gating CI job) ignores them.
 - The harness does not sandbox OS-level subprocess network egress; it documents
   the narrower subprocess-env and loopback-client boundary it actually enforces.

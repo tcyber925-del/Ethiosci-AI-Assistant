@@ -23,9 +23,10 @@ policy, or deployment probe implementation. Those policies are exercised as
 harness code and are explicitly labeled as simulations in the report.
 
 Usage:
-    python3 validate_recovery.py [--output report.json]
+    python3 validate_recovery.py [--output report.json] [--scope {all,real-cli}]
 
-Exit 0 only if every scenario records PASS.
+Exit 0 only if every scenario records PASS (--scope all, the default) or only the
+real fleet CLI checks and real-CLI scenarios pass (--scope real-cli).
 """
 
 from __future__ import annotations
@@ -59,6 +60,9 @@ SANITIZATION_FIXTURES = (
     ("provider_style_key", "sk-EXAMPLE_FAKE_PROVIDER_KEY_0000"),
     ("bearer_value", "EXAMPLE_FAKE_BEARER_VALUE_0000"),
     ("key_value_secret", "EXAMPLE_FAKE_API_KEY_0000"),
+    ("quoted_password", "EXAMPLE_FAKE_QUOTED_PASSWORD_0000"),
+    ("single_quoted_secret", "EXAMPLE_FAKE_SINGLE_QUOTED_SECRET_0000"),
+    ("json_api_key", "EXAMPLE_FAKE_JSON_API_KEY_0000"),
 )
 PRODUCTION_HOSTS = ("ethiobio-api.onrender.com", "ethio-bio-ai-assistant.vercel.app")
 FORBIDDEN_COMMANDS = {"merge", "deploy", "rollback", "release", "push", "apply"}
@@ -72,7 +76,16 @@ GIT_ENV_KEYS = (
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "GIT_ASKPASS",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
 )
+GIT_ENV_PREFIXES = ("GIT_",)
 PROXY_ENV_KEYS = (
     "HTTP_PROXY",
     "HTTPS_PROXY",
@@ -87,6 +100,10 @@ INHERITED_ENV_STRIPPED = (*GIT_ENV_KEYS, *PROXY_ENV_KEYS, "FLEET_GATE_COMMANDS")
 
 # Best-effort pattern redaction for the credential shapes exercised by the
 # sanitizer self-test. This is not a general secret detector.
+_KEY_VALUE_PREFIX = (
+    r"""(?<![A-Za-z0-9_-])["']?(?:token|api[_-]?key|password|secret|authorization)"""
+    r"""["']?(?![A-Za-z0-9_-])\s*[=:]\s*"""
+)
 REDACTIONS = (
     (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "[REDACTED_GH_TOKEN]"),
     (re.compile(r"gh[pousr]_[A-Za-z0-9_]{8,}"), "[REDACTED_GH_TOKEN]"),
@@ -96,9 +113,15 @@ REDACTIONS = (
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{8,}"), "[REDACTED_PROVIDER_KEY]"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]+"), r"\1[REDACTED]"),
     (
-        re.compile(
-            r"(?i)((?:token|api[_-]?key|password|secret|authorization)\s*[=:]\s*)[^\s,;\"']+"
-        ),
+        re.compile(rf'(?i)({_KEY_VALUE_PREFIX})"([^"\r\n]*)"'),
+        r'\1"[REDACTED]"',
+    ),
+    (
+        re.compile(rf"(?i)({_KEY_VALUE_PREFIX})'([^'\r\n]*)'"),
+        r"\1'[REDACTED]'",
+    ),
+    (
+        re.compile(rf"""(?i)({_KEY_VALUE_PREFIX})([^\s,;\"']+)"""),
         r"\1[REDACTED]",
     ),
 )
@@ -111,8 +134,9 @@ class _RefuseRedirects(HTTPRedirectHandler):
         raise HTTPError(req.full_url, code, "redirect refused", headers, fp)
 
 
-# Explicit proxy bypass: never route the mock probe through inherited proxies.
-_OPENER = build_opener(ProxyHandler({}), _RefuseRedirects())
+def build_http_opener():
+    """Build a per-request opener that ignores environment proxies and redirects."""
+    return build_opener(ProxyHandler({}), _RefuseRedirects())
 
 
 def sha256_file(path: Path) -> str:
@@ -138,10 +162,17 @@ def sanitize_obj(value: Any, root: Path | None) -> Any:
 
 
 def clean_env() -> dict[str, str]:
-    """Subprocess env without inherited Git/proxy state and with isolated Git config."""
-    env = dict(os.environ)
-    for key in INHERITED_ENV_STRIPPED:
-        env.pop(key, None)
+    """Subprocess env without inherited Git/proxy state and with isolated Git config.
+
+    Every inherited ``GIT_*`` variable is removed (including command-scope
+    ``GIT_CONFIG_PARAMETERS`` / ``GIT_CONFIG_COUNT`` / ``GIT_CONFIG_KEY_*`` and
+    ``GIT_ASKPASS`` / ``GIT_SSH_COMMAND``) before safe config isolation is set.
+    """
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(GIT_ENV_PREFIXES) and key not in INHERITED_ENV_STRIPPED
+    }
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_CONFIG_SYSTEM"] = os.devnull
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -797,7 +828,10 @@ def scenario_failure_recovery(root: Path) -> dict:
         f"github={fixture['fine_grained_github_token']} "
         f"provider={fixture['provider_style_key']} "
         f"Authorization: Bearer {fixture['bearer_value']} "
-        f"api_key={fixture['key_value_secret']}"
+        f"api_key={fixture['key_value_secret']} "
+        f"password=\"{fixture['quoted_password']}\" "
+        f"secret='{fixture['single_quoted_secret']}' "
+        f'{{"api_key": "{fixture["json_api_key"]}"}}'
     )
     sanitized = sanitize(raw, sb.root)
     leaked_labels = [
@@ -850,8 +884,9 @@ def http_get_json(url: str) -> tuple[int, dict | None]:
         raise ValueError(f"refusing non-loopback probe target: {url}")
     OBSERVED_HOSTS.add(host)
     request = Request(url, method="GET", headers={"Accept": "application/json"})
+    opener = build_http_opener()
     try:
-        with _OPENER.open(request, timeout=2) as response:
+        with opener.open(request, timeout=2) as response:
             return response.status, _decode_json_object(response.read())
     except HTTPError as exc:
         try:
@@ -1260,6 +1295,7 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
     transcript.append(
         f"sandbox: remotes=none, main_unchanged={main_head == sb.initial_head}, "
         f"base_clean={dirty == ''}; env_stripped={list(INHERITED_ENV_STRIPPED)}; "
+        f"env_stripped_prefixes={list(GIT_ENV_PREFIXES)}; "
         "git_config_global=/dev/null; git_config_system=/dev/null; signing=disabled; hooks_path=empty"
     )
 
@@ -1305,6 +1341,21 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
             "documentation structural checks and report scans are harness checks, not fleet CLI behavior",
         ),
     )
+
+
+SCOPES = ("all", "real-cli")
+
+
+def scope_outcome(report: dict, scope: str) -> str:
+    """Return the PASS/FAIL gate outcome for the requested reporting scope."""
+    if scope not in SCOPES:
+        raise ValueError(f"unknown scope: {scope}")
+    if scope == "all":
+        return report["overall"]
+    summary = report["summary"]
+    real_checks_ok = summary["real_cli_checks"]["outcome"] == "PASS"
+    real_scenarios_ok = summary["real_cli_scenarios"]["outcome"] == "PASS"
+    return "PASS" if real_checks_ok and real_scenarios_ok else "FAIL"
 
 
 def summarize_results(results: list[dict]) -> dict:
@@ -1375,6 +1426,15 @@ def run_scenario(name: str, kind: str, func, root: Path) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="write the full JSON report to this path")
+    parser.add_argument(
+        "--scope",
+        choices=SCOPES,
+        default="all",
+        help=(
+            "exit gate scope: 'all' (default) requires every scenario and check source to "
+            "pass; 'real-cli' requires only real fleet CLI checks and real-CLI scenarios"
+        ),
+    )
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="fleet-recovery-validate-") as tmp:
@@ -1454,6 +1514,7 @@ def main() -> int:
                     "no pushes, merges, deployments, or production endpoint calls"
                 ),
                 "env_stripped": list(INHERITED_ENV_STRIPPED),
+                "env_stripped_prefixes": list(GIT_ENV_PREFIXES),
                 "git_isolation": {
                     "GIT_CONFIG_GLOBAL": os.devnull,
                     "GIT_CONFIG_SYSTEM": os.devnull,
@@ -1462,10 +1523,11 @@ def main() -> int:
                 },
                 "network_boundary": (
                     "No OS-level egress sandbox. Harness HTTP probes reject non-loopback targets "
-                    "before request, ignore proxy environment variables, refuse redirects, and "
-                    "are observed by OBSERVED_HOSTS; fleet subprocesses get no proxy or Git "
-                    "object/control environment variables. OBSERVED_HOSTS covers harness HTTP "
-                    "client requests only, not subprocess network behavior."
+                    "before request, build a per-request opener with ProxyHandler({}) to ignore "
+                    "proxy environment variables, refuse redirects, and are observed by "
+                    "OBSERVED_HOSTS; fleet subprocesses get no inherited proxy or GIT_* "
+                    "environment variables. OBSERVED_HOSTS covers harness HTTP client requests "
+                    "only, not subprocess network behavior."
                 ),
                 "sandbox_root": sanitize(str(root.resolve())),
             },
@@ -1482,6 +1544,9 @@ def main() -> int:
             ),
         }
         report = sanitize_obj(report, root)
+
+    report["scope"] = args.scope
+    report["scope_outcome"] = scope_outcome(report, args.scope)
 
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -1505,9 +1570,10 @@ def main() -> int:
             f"({summary['static_checks']['checks_passed']}/{summary['static_checks']['checks_total']})"
         )
         print(f"overall (all sources): {report['overall']}")
+        print(f"scope={report['scope']} outcome: {report['scope_outcome']}")
     else:
         print(json.dumps(report, indent=2))
-    return 0 if report["overall"] == "PASS" else 1
+    return 0 if report["scope_outcome"] == "PASS" else 1
 
 
 if __name__ == "__main__":

@@ -99,6 +99,9 @@ def test_recovery_validation_harness_passes(tmp_path):
     assert boundary["simulation"] == ["S4_deploy_probe_policy_simulation"]
     assert "no automatic retry loop" in boundary["note"]
 
+    assert report["scope"] == "all"
+    assert report["scope_outcome"] == "PASS"
+
     summary = report["summary"]
     assert summary["real_cli_checks"]["outcome"] == "PASS"
     assert summary["real_cli_scenarios"]["outcome"] == "PASS"
@@ -122,13 +125,20 @@ def test_recovery_validation_harness_passes(tmp_path):
 
     isolation = report["isolation"]
     assert "GIT_OBJECT_DIRECTORY" in isolation["env_stripped"]
+    assert "GIT_CONFIG_PARAMETERS" in isolation["env_stripped"]
     assert "HTTP_PROXY" in isolation["env_stripped"]
+    assert isolation["env_stripped_prefixes"] == ["GIT_"]
     assert isolation["git_isolation"]["GIT_CONFIG_GLOBAL"] == os.devnull
     assert isolation["git_isolation"]["GIT_CONFIG_SYSTEM"] == os.devnull
     assert "No OS-level egress sandbox" in isolation["network_boundary"]
     assert "OBSERVED_HOSTS covers harness HTTP client requests only" in isolation["network_boundary"]
 
     assert "best-effort" in report["sanitization"]["mode"]
+    assert {
+        "quoted_password",
+        "single_quoted_secret",
+        "json_api_key",
+    } <= set(report["sanitization"]["fixture_labels"])
 
     blob = json.dumps(report)
     for _label, value in HARNESS_MODULE.SANITIZATION_FIXTURES:
@@ -139,12 +149,24 @@ def test_recovery_validation_harness_passes(tmp_path):
 
 
 def test_clean_env_strips_git_object_directory_and_proxy_vars(monkeypatch):
-    for key in HARNESS_MODULE.INHERITED_ENV_STRIPPED:
+    dynamic_git_keys = (
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_VALUE_0",
+        "GIT_CONFIG_KEY_7",
+        "GIT_CONFIG_VALUE_7",
+        "GIT_ASKPASS",
+        "GIT_SSH_COMMAND",
+        "GIT_CUSTOM_HOSTILE",
+    )
+    stripped_keys = (*HARNESS_MODULE.INHERITED_ENV_STRIPPED, *dynamic_git_keys)
+    for key in stripped_keys:
         monkeypatch.setenv(key, "sentinel")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/tmp/hostile-gitconfig")
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/tmp/hostile-system-gitconfig")
     cleaned = HARNESS_MODULE.clean_env()
-    for key in HARNESS_MODULE.INHERITED_ENV_STRIPPED:
+    for key in stripped_keys:
         assert key not in cleaned
     assert cleaned["GIT_CONFIG_GLOBAL"] == os.devnull
     assert cleaned["GIT_CONFIG_SYSTEM"] == os.devnull
@@ -159,6 +181,9 @@ def test_sanitize_redacts_synthetic_credential_patterns(tmp_path):
         f"provider={fixture['provider_style_key']} "
         f"Authorization: Bearer {fixture['bearer_value']} "
         f"api_key={fixture['key_value_secret']} "
+        f"password=\"{fixture['quoted_password']}\" "
+        f"secret='{fixture['single_quoted_secret']}' "
+        f'{{"api_key": "{fixture["json_api_key"]}"}} '
         f"path={tmp_path / 'worktree'}"
     )
     sanitized = HARNESS_MODULE.sanitize(raw, tmp_path)
@@ -166,6 +191,9 @@ def test_sanitize_redacts_synthetic_credential_patterns(tmp_path):
         assert value not in sanitized, f"synthetic fixture leaked: {label}"
     assert "[REDACTED_GH_TOKEN]" in sanitized
     assert "[REDACTED_PROVIDER_KEY]" in sanitized
+    assert 'password="[REDACTED]"' in sanitized
+    assert "secret='[REDACTED]'" in sanitized
+    assert '"api_key": "[REDACTED]"' in sanitized
     assert "<sandbox>/worktree" in sanitized
 
 
@@ -243,28 +271,86 @@ def test_probe_unverifiable_version_is_inconclusive(body, content_type):
 
 
 def test_probe_ignores_inherited_proxy_settings(monkeypatch):
-    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
-    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
-    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
-    monkeypatch.setenv("https_proxy", "http://127.0.0.1:9")
-    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
-    monkeypatch.setenv("all_proxy", "http://127.0.0.1:9")
-    monkeypatch.delenv("NO_PROXY", raising=False)
-    monkeypatch.delenv("no_proxy", raising=False)
+    proxy_calls: list[str] = []
 
-    def responder(path: str):
-        if path.endswith("/health"):
-            return 200, "application/json", b'{"status": "ok"}'
-        return 200, "application/json", b'{"commit": "abc1234def567890"}'
+    def proxy_responder(path: str):
+        proxy_calls.append(path)
+        return 502, "application/json", b'{"error": "proxy should not be used"}'
 
-    with _run_mock_server(responder) as base:
-        result = HARNESS_MODULE.probe_deployment(base, "abc1234def567890")
+    build_calls: list[int] = []
+    real_build_opener = HARNESS_MODULE.build_opener
+
+    def tracking_build_opener(*args, **kwargs):
+        build_calls.append(1)
+        return real_build_opener(*args, **kwargs)
+
+    monkeypatch.setattr(HARNESS_MODULE, "build_opener", tracking_build_opener)
+
+    with _run_mock_server(proxy_responder) as proxy_base:
+        for name in (
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ):
+            monkeypatch.setenv(name, proxy_base)
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+
+        def responder(path: str):
+            if path.endswith("/health"):
+                return 200, "application/json", b'{"status": "ok"}'
+            return 200, "application/json", b'{"commit": "abc1234def567890"}'
+
+        with _run_mock_server(responder) as base:
+            result = HARNESS_MODULE.probe_deployment(base, "abc1234def567890")
 
     assert result["outcome"] == "PASS"
     assert result["health"] == "PASS"
     assert result["version"] == "PASS"
+    assert proxy_calls == []
+    assert len(build_calls) >= 2
 
 
 def test_http_get_json_rejects_non_loopback_without_request():
     with pytest.raises(ValueError, match="non-loopback"):
         HARNESS_MODULE.http_get_json("http://example.invalid/health")
+
+
+def test_scope_outcome_separates_real_cli_from_simulation_failures():
+    report = {
+        "overall": "FAIL",
+        "summary": {
+            "real_cli_checks": {"outcome": "PASS"},
+            "real_cli_scenarios": {"outcome": "PASS"},
+        },
+    }
+    assert HARNESS_MODULE.scope_outcome(report, "all") == "FAIL"
+    assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "PASS"
+
+    report["summary"]["real_cli_checks"]["outcome"] = "FAIL"
+    assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "FAIL"
+    report["summary"]["real_cli_checks"]["outcome"] = "PASS"
+    report["summary"]["real_cli_scenarios"]["outcome"] = "FAIL"
+    assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "FAIL"
+    with pytest.raises(ValueError, match="unknown scope"):
+        HARNESS_MODULE.scope_outcome(report, "invalid")
+
+
+def test_recovery_validation_harness_real_cli_scope(tmp_path):
+    output = tmp_path / "real-cli-report.json"
+    proc = subprocess.run(
+        [sys.executable, str(HARNESS), "--scope", "real-cli", "--output", str(output)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["scope"] == "real-cli"
+    assert report["scope_outcome"] == "PASS"
+    assert report["summary"]["real_cli_checks"]["outcome"] == "PASS"
+    assert report["summary"]["real_cli_scenarios"]["outcome"] == "PASS"
