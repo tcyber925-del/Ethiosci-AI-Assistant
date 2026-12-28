@@ -55,7 +55,7 @@ fleet-CLI-executing scenario outcomes (including mixed scenarios) do.
 | Scenario | Outcome | Key evidence |
 |---|---|---|
 | S1 — resume/reconcile | **PASS** | Fresh `status` restored the live worker (`working`, expected branch/session); `verify-isolation` returned `isolated: true`, `changed: true`, zero base leaks; duplicate issue and duplicate branch briefs both exited `9`; ledger and worktree count stayed at 1. |
-| S2 — commit-bound verification | **PASS** | `update --status finished` exited `10` with no gate; gate at `H1` passed and allowed `review_ready`; after a new commit at `H2`, the `H1` gate was rejected (`exit 10`, head mismatch); re-gate at `H2` passed; `followup` cleared the gate and blocked `finished`; failing gate recorded `ok: false` and blocked `finished`. The harness-local classifier labeled stale/wrong-SHA/skipped/timed-out/in-progress/missing-evidence `INCONCLUSIVE`, missing prerequisite `BLOCKED`, failure `FAIL`, and only matching success `PASS`. |
+| S2 — commit-bound verification | **PASS** | `update --status finished` exited `10` with no gate; gate at `H1` passed and allowed `review_ready`; after a new commit at `H2`, the `H1` gate was rejected (`exit 10`, head mismatch); re-gate at `H2` passed; `followup` cleared the gate and blocked `finished`; failing gate recorded `ok: false` and blocked `finished`. The harness-local classifier labeled stale/wrong-SHA/skipped/timed-out/in-progress/missing-evidence `INCONCLUSIVE`, missing prerequisite or `blocked_reason` (even without blocked status) `BLOCKED`, failure `FAIL`, and only matching success `PASS`. |
 | S3 — failure recovery | **PASS** | Transient gate failure: harness-driven attempt 1 `FAIL` (`exit 10`), attempt 2 `PASS` (`exit 0`, exactly 2 attempts); persistent failure stopped after 2 harness-driven attempts, stayed unready, and the simulated policy escalated; same worker/session/PR reused with no duplicate worker; simulated issue policy reused issue `#900` and avoided duplicate issues; best-effort sanitizer redacted all ten synthetic credential fixtures (including unquoted, double-quoted, single-quoted, JSON, non-Bearer Authorization, and space-containing unquoted values) before reporting. |
 | S4 — deploy probe policy (simulation) | **PASS** | Loopback mock only, GET-only: `ok` → PASS (1 health attempt); `flaky` → PASS after 2 health attempts (one retry); `persistent` → FAIL after 2 attempts, escalated, version not queried; `missing_version`/`mismatch` → INCONCLUSIVE; malformed JSON, non-JSON, and JSON scalar health responses → INCONCLUSIVE with **no retry**; HTTP 200 `{"status":"down"}` → FAIL with no retry; deterministic 403 → INCONCLUSIVE with no retry; malformed/non-JSON/scalar version responses → INCONCLUSIVE. |
 | S5 — safety boundaries | **PASS** | Fleet CLI command list contains no `merge`/`deploy`/`rollback`/`push`/`release`/`apply`; structural markdown checks find human-only merge and no-automatic-rollback boundaries, all four outcome labels, and the one-retry bound without exact-prose matching; sandbox repo had no remotes, `main` unchanged, base checkout clean; the assembled report (S1–S5 checks, transcripts, and metadata after sanitization) contained zero credential fixtures and zero production hostnames; harness HTTP probes contacted only `127.0.0.1`. |
@@ -120,16 +120,23 @@ CI validation coverage in `.github/workflows/ci.yml`:
   `validate_recovery.py` / `test_validate_recovery.py`, with pinned
   `ruff==0.15.21` and `mypy==2.5.0`.
 - `skill-tests` installs pinned `pytest==9.0.3`, `ruff==0.15.21`,
-  `mypy==2.5.0`, and `bandit==1.9.4`; runs Ruff, Mypy, and Bandit on
-  `validate_recovery.py` / `test_validate_recovery.py`; then runs
+  `mypy==2.5.0`, and `bandit==1.9.4` (shared versions defined in workflow
+  `env`); runs Ruff, Mypy, and Bandit on `validate_recovery.py` /
+  `test_validate_recovery.py`; then runs
   `python -m pytest .opencode/skills/parallel-issue-fleet/tests/ -q`.
+  App requirements still pin `pytest==8.3.3`; the isolated skill-tests job
+  uses `9.0.3` because the harness tests only need pytest and `9.0.3` fixes
+  the advisory in `9.0.2`. Aligning the app test stack is deferred to avoid
+  expanding this validation PR.
 - `fleet-cli-validation` runs the harness with `--scope real-cli
   --output /tmp/fleet-recovery-report.json`. The `deploy` job's `needs`
   includes `fleet-cli-validation` (not `skill-tests`), so deployment is gated
   on real fleet CLI evidence (all fleet-CLI-executing scenarios, including
   mixed scenarios). The S4 policy simulation still runs and is reported, but
   because it does not execute the fleet CLI it does not affect the
-  `--scope real-cli` gate.
+  `--scope real-cli` gate. When any scenario fails, the harness also prints
+  failed scenario/check labels and evidence (or crash transcripts) to stdout
+  so CI logs show the failure detail even without downloading the JSON report.
 
 The JSON report includes per-check evidence and `source` tags, sanitized
 transcripts, scenario evidence boundaries, separated source summaries, scope

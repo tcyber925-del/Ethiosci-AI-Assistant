@@ -446,6 +446,50 @@ def test_scope_outcome_fails_when_mixed_real_cli_scenario_crashes():
     assert HARNESS_MODULE.scope_outcome(report, "real-cli") == "PASS"
 
 
+def test_failure_diagnostics_lists_failed_checks_and_crashed_scenarios():
+    report = {
+        "results": [
+            {
+                "name": "S1_resume_reconcile_cli",
+                "outcome": "PASS",
+                "checks": [{"passed": True}],
+                "transcript": [],
+            },
+            {
+                "name": "S2_commit_bound_verification_mixed",
+                "outcome": "FAIL",
+                "checks": [
+                    {
+                        "passed": False,
+                        "source": "fleet_cli",
+                        "label": "gate binds commit",
+                        "evidence": "exit=0; expected exit 10",
+                    }
+                ],
+                "transcript": [],
+            },
+            {
+                "name": "S3_failure_recovery_mixed",
+                "outcome": "FAIL",
+                "checks": [],
+                "transcript": ["harness error: RuntimeError: boom"],
+            },
+        ]
+    }
+    lines = HARNESS_MODULE.failure_diagnostics(report)
+    assert any(
+        "S2_commit_bound_verification_mixed: FAIL [fleet_cli] gate binds commit "
+        ":: exit=0; expected exit 10" in line
+        for line in lines
+    )
+    assert any(
+        "S3_failure_recovery_mixed: FAIL (no checks recorded)" in line for line in lines
+    )
+    assert any("harness error: RuntimeError: boom" in line for line in lines)
+    assert not any("S1_resume_reconcile_cli" in line for line in lines)
+    assert HARNESS_MODULE.failure_diagnostics({"results": []}) == []
+
+
 def test_recovery_validation_harness_real_cli_scope(tmp_path):
     output = tmp_path / "real-cli-report.json"
     proc = subprocess.run(

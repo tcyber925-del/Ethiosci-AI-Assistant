@@ -608,7 +608,17 @@ def scenario_commit_bound_verification(root: Path) -> dict:
         ("timed out", {"status": "completed", "conclusion": "timed_out", "head": head1}, "INCONCLUSIVE"),
         ("in progress", {"status": "in_progress", "conclusion": None, "head": head1}, "INCONCLUSIVE"),
         ("missing evidence", None, "INCONCLUSIVE"),
-        ("missing prerequisite", {"status": "blocked", "conclusion": None, "head": head1, "reason": "approval required"}, "BLOCKED"),
+        ("missing prerequisite", {"status": "blocked", "conclusion": None, "head": head1}, "BLOCKED"),
+        (
+            "blocked_reason without blocked status",
+            {
+                "status": "completed",
+                "conclusion": "success",
+                "head": head1,
+                "blocked_reason": "approval required",
+            },
+            "BLOCKED",
+        ),
     ]
     labels = []
     all_match = True
@@ -1455,6 +1465,28 @@ def summarize_results(results: list[dict]) -> dict:
     }
 
 
+def failure_diagnostics(report: dict) -> list[str]:
+    """List failed checks or crashed-scenario transcripts for CI/log diagnostics."""
+    lines: list[str] = []
+    for item in report.get("results", []):
+        if item.get("outcome") == "PASS":
+            continue
+        failed_checks = [
+            check for check in item.get("checks", []) if not check.get("passed")
+        ]
+        if failed_checks:
+            for check in failed_checks:
+                lines.append(
+                    f"{item.get('name')}: FAIL [{check.get('source')}] "
+                    f"{check.get('label')} :: {check.get('evidence')}"
+                )
+        else:
+            lines.append(f"{item.get('name')}: FAIL (no checks recorded)")
+            for transcript_line in item.get("transcript", []):
+                lines.append(f"  {transcript_line}")
+    return lines
+
+
 def run_scenario(name: str, kind: str, func, root: Path) -> dict:
     try:
         return func(root)
@@ -1649,6 +1681,11 @@ def main() -> int:
         )
         print(f"overall (all sources): {report['overall']}")
         print(f"scope={report['scope']} outcome: {report['scope_outcome']}")
+        diagnostics = failure_diagnostics(report)
+        if diagnostics:
+            print("failure diagnostics:")
+            for line in diagnostics:
+                print(f"  {line}")
     else:
         print(json.dumps(report, indent=2))
     return 0 if report["scope_outcome"] == "PASS" else 1
