@@ -11,6 +11,14 @@ Every command prints JSON; read it rather than the exit code alone.
 - [ ] Issues have distinct file scopes.
 - [ ] `AGENTS.md` and repository instructions are read.
 
+## 0.5 Resume or recover an existing run
+
+- [ ] Read `references/recovery.md` before acting on a resumed session or failure.
+- [ ] Run `python3 scripts/opencode_fleet.py status`; reconcile ledger entries with actual worker results, worktrees, branches, PRs, and GitHub checks.
+- [ ] Identify the last verified checkpoint and the next incomplete checkpoint; do not trust conversation memory or the ledger alone.
+- [ ] Reuse the existing issue, worker session, branch, and PR when they still represent the same work.
+- [ ] Treat missing, stale, conflicting, or wrong-commit evidence as `INCONCLUSIVE`, never `PASS`.
+
 ## 1. Plan and gate
 
 - [ ] Build the dependency graph; group overlapping issues into waves.
@@ -54,6 +62,15 @@ a duplicate issue or branch; the script refuses both.
 - [ ] One PR at a time, in dependency order.
 - [ ] Re-run the gate after each merge.
 - [ ] Merge is a human action; never merge for them.
+
+## 5.5 Deploy and verify (only through existing deployment hooks)
+
+- [ ] Confirm the approved merge/commit and inspect the existing GitHub Actions/deployment workflow; do not invent a parallel deploy path.
+- [ ] After the existing deploy reports success, check the actual hosted service using its existing health/readiness endpoint or documented smoke check.
+- [ ] Confirm the deployed version/commit when the service exposes it. Unknown or mismatched SHA is `INCONCLUSIVE`; a green deploy job alone is not health evidence.
+- [ ] For a likely transient probe failure, retry the read-only health check once after a short wait. Do not automatically roll back or mutate production.
+- [ ] If still unhealthy, update/reuse the matching incident issue (create one only for a distinct actionable incident), attach sanitized evidence, and route it through the existing issue/worker workflow.
+- [ ] Escalate after bounded recovery or when production-changing action/human approval is required.
 
 ## 6. Clean up
 
