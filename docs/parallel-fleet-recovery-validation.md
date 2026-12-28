@@ -18,6 +18,13 @@ command**. The harness therefore mixes real CLI checks with harness-local policy
 simulations, and the JSON report records this per scenario via `kind`,
 `executes_fleet_cli`, and `simulated_components`.
 
+Each check is also tagged with a `source` (`fleet_cli`, `harness_simulation`, or
+`static_check`). The report's `summary` field separates `real_cli_checks` and
+`real_cli_scenarios` from `harness_simulation_checks`, `static_checks`, and the
+mixed/simulation scenario groups; the top-level `overall` combines all sources
+and the CLI summary prints each source separately so a fleet CLI regression is
+not conflated with a policy-table simulation result.
+
 | Scenario | Kind | Executes fleet CLI? | What is simulated in the harness |
 |---|---|---|---|
 | `S1_resume_reconcile_cli` | `real_cli` | Yes | Nothing; end-to-end continuation/duplication checks through the CLI. |
@@ -46,7 +53,11 @@ ledger, worktree root, and review root.
   variables (including `GIT_OBJECT_DIRECTORY` and
   `GIT_ALTERNATE_OBJECT_DIRECTORIES`), proxy variables (`HTTP_PROXY`,
   `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, and lower-case variants), and
-  `FLEET_GATE_COMMANDS` before invoking git or the fleet CLI.
+  `FLEET_GATE_COMMANDS` before invoking git, the fleet CLI, or the S5 `--help`
+  subprocess. It also sets `GIT_CONFIG_GLOBAL=/dev/null`,
+  `GIT_CONFIG_SYSTEM=/dev/null`, and `GIT_TERMINAL_PROMPT=0`. Each sandbox repo
+  explicitly disables commit/tag signing and points `core.hooksPath` at an empty
+  sandbox directory, so host Git config cannot alter sandbox runs.
 - **Network boundary:** There is **no OS-level egress sandbox**. The harness's
   HTTP client rejects non-loopback URLs before making a request, ignores proxy
   environment variables (`ProxyHandler({})`), refuses redirects, and records
@@ -71,11 +82,13 @@ python3 -m pytest .opencode/skills/parallel-issue-fleet/tests/ -q
 
 CI runs the skill test suite in the focused `skill-tests` job in
 `.github/workflows/ci.yml` (`python -m pytest
-.opencode/skills/parallel-issue-fleet/tests/ -q`).
+.opencode/skills/parallel-issue-fleet/tests/ -q`). `skill-tests` is also listed
+in the `deploy` job's `needs`, so a failing skill suite blocks deployment on
+`main` pushes rather than only marking the workflow failed.
 
-The JSON report includes per-check evidence, sanitized transcripts, scenario
-evidence boundaries, isolation metadata, sanitization mode, and SHA-256 hashes
-of the exact inputs validated:
+The JSON report includes per-check evidence and `source` tags, sanitized
+transcripts, scenario evidence boundaries, separated source summaries, isolation
+metadata, sanitization mode, and SHA-256 hashes of the exact inputs validated:
 
 - `scripts/opencode_fleet.py`: `1f5beda828f87b0474f1b5c14f6e3352188971203cbaec4b3156a44c75031fb9`
 - `SKILL.md`: `2a47bd1b4a359e7158e184e198936296f83d6744d1bb5e64719f9702eab15992`
@@ -122,8 +135,11 @@ S5: commands=[brief, record, launch-failed, update, status, diff,
       verify-isolation, gate, qa, followup, close, readiness]
     structural doc checks: merge/rollback/outcome/retry boundaries found
     sandbox: remotes=none, main_unchanged=True, base_clean=True
+    env stripped; global/system git config=/dev/null; signing disabled
     leaked_fixture_count=0; production_host_hits=0
     harness HTTP probe hosts=['127.0.0.1'] (scope: harness HTTP client only)
+
+summary: real_cli_checks=PASS; harness_simulation_checks=PASS; static_checks=PASS
 ```
 
 ## Discovered gaps and limitations
@@ -141,5 +157,8 @@ S5: commands=[brief, record, launch-failed, update, status, diff,
 - S2's classifier and S3's retry/escalation/issue-reuse policy and S4's deploy
   probe policy are harness simulations of the documented protocol; `gate`
   remains the only programmatic enforcement point in `opencode_fleet.py`.
+  Their checks are tagged `harness_simulation` and summarized separately from
+  `fleet_cli` checks, but the top-level exit status still requires all sources
+  to pass.
 - The harness does not sandbox OS-level subprocess network egress; it documents
   the narrower subprocess-env and loopback-client boundary it actually enforces.

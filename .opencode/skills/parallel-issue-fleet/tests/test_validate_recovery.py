@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -98,9 +99,32 @@ def test_recovery_validation_harness_passes(tmp_path):
     assert boundary["simulation"] == ["S4_deploy_probe_policy_simulation"]
     assert "no automatic retry loop" in boundary["note"]
 
+    summary = report["summary"]
+    assert summary["real_cli_checks"]["outcome"] == "PASS"
+    assert summary["real_cli_scenarios"]["outcome"] == "PASS"
+    assert summary["real_cli_scenarios"]["scenarios"] == ["S1_resume_reconcile_cli"]
+    assert summary["harness_simulation_checks"]["outcome"] == "PASS"
+    assert summary["static_checks"]["outcome"] == "PASS"
+    assert summary["simulation_scenarios"]["outcome"] == "PASS"
+    assert "overall combines fleet CLI, harness simulation, and static checks" in summary["note"]
+
+    by_name = {item["name"]: item for item in report["results"]}
+    assert {c["source"] for c in by_name["S1_resume_reconcile_cli"]["checks"]} == {"fleet_cli"}
+    assert {c["source"] for c in by_name["S4_deploy_probe_policy_simulation"]["checks"]} == {
+        "harness_simulation"
+    }
+    s2_sources = {c["source"] for c in by_name["S2_commit_bound_verification_mixed"]["checks"]}
+    assert s2_sources == {"fleet_cli", "harness_simulation"}
+    s3_sources = {c["source"] for c in by_name["S3_failure_recovery_mixed"]["checks"]}
+    assert s3_sources == {"fleet_cli", "harness_simulation"}
+    s5_sources = {c["source"] for c in by_name["S5_safety_boundaries"]["checks"]}
+    assert s5_sources == {"fleet_cli", "static_check", "harness_simulation"}
+
     isolation = report["isolation"]
     assert "GIT_OBJECT_DIRECTORY" in isolation["env_stripped"]
     assert "HTTP_PROXY" in isolation["env_stripped"]
+    assert isolation["git_isolation"]["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert isolation["git_isolation"]["GIT_CONFIG_SYSTEM"] == os.devnull
     assert "No OS-level egress sandbox" in isolation["network_boundary"]
     assert "OBSERVED_HOSTS covers harness HTTP client requests only" in isolation["network_boundary"]
 
@@ -117,9 +141,14 @@ def test_recovery_validation_harness_passes(tmp_path):
 def test_clean_env_strips_git_object_directory_and_proxy_vars(monkeypatch):
     for key in HARNESS_MODULE.INHERITED_ENV_STRIPPED:
         monkeypatch.setenv(key, "sentinel")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/tmp/hostile-gitconfig")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/tmp/hostile-system-gitconfig")
     cleaned = HARNESS_MODULE.clean_env()
     for key in HARNESS_MODULE.INHERITED_ENV_STRIPPED:
         assert key not in cleaned
+    assert cleaned["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert cleaned["GIT_CONFIG_SYSTEM"] == os.devnull
+    assert cleaned["GIT_TERMINAL_PROMPT"] == "0"
 
 
 def test_sanitize_redacts_synthetic_credential_patterns(tmp_path):

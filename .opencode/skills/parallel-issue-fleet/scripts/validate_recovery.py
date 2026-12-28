@@ -138,10 +138,13 @@ def sanitize_obj(value: Any, root: Path | None) -> Any:
 
 
 def clean_env() -> dict[str, str]:
-    """Subprocess env without inherited Git object/control or proxy variables."""
+    """Subprocess env without inherited Git/proxy state and with isolated Git config."""
     env = dict(os.environ)
     for key in INHERITED_ENV_STRIPPED:
         env.pop(key, None)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_SYSTEM"] = os.devnull
+    env["GIT_TERMINAL_PROMPT"] = "0"
     return env
 
 
@@ -166,8 +169,27 @@ def parse_json(text: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def check_add(checks: list[dict], label: str, passed: bool, evidence: str) -> None:
-    checks.append({"label": label, "passed": bool(passed), "evidence": sanitize(evidence)})
+CHECK_SOURCES = ("fleet_cli", "harness_simulation", "static_check")
+
+
+def check_add(
+    checks: list[dict],
+    label: str,
+    passed: bool,
+    evidence: str,
+    *,
+    source: str = "fleet_cli",
+) -> None:
+    if source not in CHECK_SOURCES:
+        raise ValueError(f"unknown check source: {source}")
+    checks.append(
+        {
+            "label": label,
+            "passed": bool(passed),
+            "source": source,
+            "evidence": sanitize(evidence),
+        }
+    )
 
 
 def scenario_result(
@@ -201,9 +223,14 @@ class Sandbox:
         self.review_root = self.worktrees / "review"
         for path in (self.repo, self.state, self.worktrees, self.review_root):
             path.mkdir(parents=True, exist_ok=True)
+        hooks_dir = self.state / "no-hooks"
+        hooks_dir.mkdir(parents=True, exist_ok=True)
         git(self.repo, "init", "-b", "main", "-q")
         git(self.repo, "config", "user.email", "fleet-validation@example.invalid")
         git(self.repo, "config", "user.name", "Fleet Validation")
+        git(self.repo, "config", "commit.gpgsign", "false")
+        git(self.repo, "config", "tag.gpgsign", "false")
+        git(self.repo, "config", "core.hooksPath", str(hooks_dir))
         (self.repo / "README.md").write_text("sandbox\n", encoding="utf-8")
         git(self.repo, "add", "README.md")
         git(self.repo, "commit", "-q", "-m", "init")
@@ -541,6 +568,7 @@ def scenario_commit_bound_verification(root: Path) -> dict:
         "outcome classifier never turns stale/skipped/missing/wrong-sha evidence into PASS",
         all_match,
         "; ".join(labels),
+        source="harness_simulation",
     )
     transcript.append(
         "harness-local classifier simulation (documented decision table, not a fleet CLI subcommand): "
@@ -646,11 +674,16 @@ def scenario_failure_recovery(root: Path) -> dict:
     attempts2 = int(counter1.read_text(encoding="utf-8"))
     check_add(
         checks,
-        "one bounded retry succeeds (total 2 attempts, not more)",
-        gate2.returncode == 0
-        and (g2.get("gate") or {}).get("ok") is True
-        and attempts2 == 2,
-        f"exit={gate2.returncode}; gate_ok={(g2.get('gate') or {}).get('ok')}; attempts={attempts2}",
+        "second gate attempt after transient failure succeeds",
+        gate2.returncode == 0 and (g2.get("gate") or {}).get("ok") is True,
+        f"exit={gate2.returncode}; gate_ok={(g2.get('gate') or {}).get('ok')}",
+    )
+    check_add(
+        checks,
+        "harness stopped after exactly one retry (2 attempts total)",
+        attempts2 == 2,
+        f"attempts={attempts2}",
+        source="harness_simulation",
     )
     transcript.append(
         f"bounded retry attempt 2 (harness-driven; CLI has no retry loop) -> exit {gate2.returncode}, attempts={attempts2}"
@@ -670,11 +703,9 @@ def scenario_failure_recovery(root: Path) -> dict:
         and w301_done.get("session_id") == "ses_301"
         and w301_done.get("pr_url") == pr301
         and dup301.returncode == 9
-        and len(ledger_after_301.get("workers", [])) == 1
-        and int(counter1.read_text(encoding="utf-8")) == 2,
+        and len(ledger_after_301.get("workers", [])) == 1,
         f"finish_exit={finish301.returncode}; state={w301_done.get('state')}; "
-        f"dup_exit={dup301.returncode}; workers={len(ledger_after_301.get('workers', []))}; "
-        f"attempts={counter1.read_text(encoding='utf-8').strip()}",
+        f"dup_exit={dup301.returncode}; workers={len(ledger_after_301.get('workers', []))}",
     )
     transcript.append(
         f"reuse: session={w301_done.get('session_id')} PR unchanged; duplicate brief exit={dup301.returncode}; workers=1"
@@ -706,16 +737,21 @@ def scenario_failure_recovery(root: Path) -> dict:
     )
     check_add(
         checks,
-        "persistent failure stops after one bounded retry and stays unready",
+        "persistent gate failures exit 10 and block finished",
         brief302.returncode == 0
         and rec302.returncode == 0
         and upd302.returncode == 0
         and p1.returncode == 10
         and p2.returncode == 10
-        and p_attempts == 2
         and finish302.returncode == 10,
-        f"gate1={p1.returncode}; gate2={p2.returncode}; attempts={p_attempts}; "
-        f"finish_exit={finish302.returncode}",
+        f"gate1={p1.returncode}; gate2={p2.returncode}; finish_exit={finish302.returncode}",
+    )
+    check_add(
+        checks,
+        "harness stopped persistent gate loop after 2 attempts",
+        p_attempts == 2,
+        f"attempts={p_attempts}",
+        source="harness_simulation",
     )
     transcript.append(
         f"persistent gate: harness stopped after attempts={p_attempts}; finish refused exit={finish302.returncode}; escalation is simulated policy=True"
@@ -746,6 +782,7 @@ def scenario_failure_recovery(root: Path) -> dict:
         f"transient={transient['action']}; persistent={persistent_existing['action']}; "
         f"new={created_new['action']}; reused={reused_new['action']}; "
         f"deterministic={deterministic['action']}; created={len(tracker['created'])}",
+        source="harness_simulation",
     )
     transcript.append(
         f"simulated policy (not fleet CLI): transient={transient['action']}; "
@@ -773,6 +810,7 @@ def scenario_failure_recovery(root: Path) -> dict:
         not leaked_labels and redaction_markers >= len(SANITIZATION_FIXTURES),
         f"leaked_labels={leaked_labels}; redaction_markers={redaction_markers}; "
         f"sanitized={sanitized}",
+        source="harness_simulation",
     )
     transcript.append(f"sanitized failure evidence (pattern fixtures): {sanitized}")
 
@@ -1017,6 +1055,7 @@ def scenario_post_deploy_mock(root: Path) -> dict:
             actual == exp,
             f"outcome={info['outcome']}; health={info['health']}x{info['health_attempts']}; "
             f"version={info['version']}x{info['version_attempts']}; escalate={info['escalate']}",
+            source="harness_simulation",
         )
         transcript.append(
             f"{name}: outcome={info['outcome']} health={info['health']}({info['health_attempts']} attempts) "
@@ -1030,6 +1069,7 @@ def scenario_post_deploy_mock(root: Path) -> dict:
         "simulated probe requests are read-only and loopback-only",
         methods == ["GET"] and hosts == ["127.0.0.1"],
         f"methods={methods}; hosts={hosts}",
+        source="harness_simulation",
     )
     not_retried = (
         counts.get("malformed_health/health") == 1
@@ -1053,6 +1093,7 @@ def scenario_post_deploy_mock(root: Path) -> dict:
         f"persistent/health={counts.get('persistent/health')}; "
         f"persistent/version={counts.get('persistent/version', 0)}; "
         f"deterministic_unverifiable_single_attempt={not_retried}",
+        source="harness_simulation",
     )
     transcript.append(
         f"request counts: flaky/health={counts.get('flaky/health')}, ok/health={counts.get('ok/health')}, "
@@ -1118,6 +1159,7 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
         text=True,
         timeout=30,
         check=False,
+        env=clean_env(),
     )
     match = re.search(r"\{([a-z,\-]+)\}", help_proc.stdout)
     commands = match.group(1).split(",") if match else []
@@ -1144,6 +1186,7 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
         "recovery protocol structurally states the human-only merge boundary",
         merge_boundary,
         f"merge_boundary_block_found={merge_boundary}",
+        source="static_check"
     )
 
     rollback_boundary = has_matching_block(
@@ -1156,6 +1199,7 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
         "recovery protocol structurally forbids automatic production rollback",
         rollback_boundary,
         f"rollback_boundary_block_found={rollback_boundary}",
+        source="static_check"
     )
 
     retry_bound = has_matching_block(
@@ -1168,6 +1212,7 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
         "recovery protocol structurally bounds transient read-only retry to one retry",
         retry_bound,
         f"bounded_retry_block_found={retry_bound}",
+        source="static_check"
     )
 
     outcome_tokens = sorted(set(re.findall(r"\b(PASS|FAIL|BLOCKED|INCONCLUSIVE)\b", recovery_text)))
@@ -1177,6 +1222,7 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
         "recovery protocol documents all outcome labels as tokens",
         outcomes_present,
         f"outcome_tokens={outcome_tokens}",
+        source="static_check"
     )
 
     skill_merge_boundary = has_matching_block(skill_blocks, r"\bmerge\b", boundary_terms)
@@ -1185,6 +1231,7 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
         "SKILL.md structurally states the human-only merge boundary",
         skill_merge_boundary,
         f"skill_merge_boundary_block_found={skill_merge_boundary}",
+        source="static_check"
     )
 
     sb = Sandbox(root / "s5")
@@ -1212,7 +1259,8 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
     )
     transcript.append(
         f"sandbox: remotes=none, main_unchanged={main_head == sb.initial_head}, "
-        f"base_clean={dirty == ''}; env_stripped={list(INHERITED_ENV_STRIPPED)}"
+        f"base_clean={dirty == ''}; env_stripped={list(INHERITED_ENV_STRIPPED)}; "
+        "git_config_global=/dev/null; git_config_system=/dev/null; signing=disabled; hooks_path=empty"
     )
 
     blob = json.dumps(prior_results)
@@ -1224,6 +1272,7 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
         "evidence contains no injected credential fixtures or production hostnames",
         not leaked_secrets and not prod_hits,
         f"leaked_fixture_count={len(leaked_secrets)}; production_host_hits={len(prod_hits)}",
+        source="static_check",
     )
 
     hosts = sorted(host for host in OBSERVED_HOSTS if host)
@@ -1235,6 +1284,7 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
         f"harness_observed_hosts={hosts}; non_loopback={non_loopback}; "
         "scope=harness HTTP client requests only (loopback enforced before request); "
         "subprocess network egress is not blocked at the OS level",
+        source="harness_simulation",
     )
     transcript.append(
         f"harness HTTP probe hosts={hosts} (scope: harness HTTP client only, not OS-level egress isolation); "
@@ -1255,6 +1305,56 @@ def scenario_safety_boundaries(root: Path, prior_results: list[dict]) -> dict:
             "documentation structural checks and report scans are harness checks, not fleet CLI behavior",
         ),
     )
+
+
+def summarize_results(results: list[dict]) -> dict:
+    """Separate real fleet CLI checks from harness simulations and static checks."""
+    by_source: dict[str, dict] = {}
+    for source in CHECK_SOURCES:
+        entries = [
+            (item["name"], check)
+            for item in results
+            for check in item.get("checks", [])
+            if check.get("source") == source
+        ]
+        failed = [
+            {"scenario": scenario, "label": check["label"]}
+            for scenario, check in entries
+            if not check["passed"]
+        ]
+        by_source[source] = {
+            "outcome": "FAIL" if failed else ("PASS" if entries else "NOT_RUN"),
+            "checks_total": len(entries),
+            "checks_passed": len(entries) - len(failed),
+            "checks_failed": len(failed),
+            "failed_checks": failed,
+        }
+
+    by_kind: dict[str, dict] = {}
+    for kind in ("real_cli", "mixed", "simulation"):
+        group = [item for item in results if item.get("kind") == kind]
+        failed_scenarios = [item["name"] for item in group if item["outcome"] != "PASS"]
+        by_kind[kind] = {
+            "scenarios": [item["name"] for item in group],
+            "outcome": "FAIL"
+            if failed_scenarios
+            else ("PASS" if group else "NOT_RUN"),
+            "failed_scenarios": failed_scenarios,
+        }
+
+    return {
+        "real_cli_checks": by_source["fleet_cli"],
+        "harness_simulation_checks": by_source["harness_simulation"],
+        "static_checks": by_source["static_check"],
+        "real_cli_scenarios": by_kind["real_cli"],
+        "mixed_scenarios": by_kind["mixed"],
+        "simulation_scenarios": by_kind["simulation"],
+        "note": (
+            "The top-level overall combines fleet CLI, harness simulation, and static checks. "
+            "Use real_cli_checks/real_cli_scenarios for production fleet CLI behavior alone; "
+            "simulation and static checks are reported separately."
+        ),
+    }
 
 
 def run_scenario(name: str, kind: str, func, root: Path) -> dict:
@@ -1354,6 +1454,12 @@ def main() -> int:
                     "no pushes, merges, deployments, or production endpoint calls"
                 ),
                 "env_stripped": list(INHERITED_ENV_STRIPPED),
+                "git_isolation": {
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_CONFIG_SYSTEM": os.devnull,
+                    "signing": "commit.gpgsign=false and tag.gpgsign=false in sandbox repo",
+                    "hooks": "core.hooksPath points to an empty sandbox directory",
+                },
                 "network_boundary": (
                     "No OS-level egress sandbox. Harness HTTP probes reject non-loopback targets "
                     "before request, ignore proxy environment variables, refuse redirects, and "
@@ -1367,6 +1473,7 @@ def main() -> int:
                 "mode": "best-effort pattern redaction for tested credential shapes; not a general secret detector",
                 "fixture_labels": [label for label, _value in SANITIZATION_FIXTURES],
             },
+            "summary": summarize_results(results),
             "results": results,
             "overall": (
                 "PASS"
@@ -1381,7 +1488,23 @@ def main() -> int:
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         for item in report["results"]:
             print(f"{item['outcome']} {item['name']} ({item['kind']})")
-        print(f"overall: {report['overall']}")
+        summary = report["summary"]
+        print(
+            "real_cli_checks: "
+            f"{summary['real_cli_checks']['outcome']} "
+            f"({summary['real_cli_checks']['checks_passed']}/{summary['real_cli_checks']['checks_total']})"
+        )
+        print(
+            "harness_simulation_checks: "
+            f"{summary['harness_simulation_checks']['outcome']} "
+            f"({summary['harness_simulation_checks']['checks_passed']}/{summary['harness_simulation_checks']['checks_total']})"
+        )
+        print(
+            "static_checks: "
+            f"{summary['static_checks']['outcome']} "
+            f"({summary['static_checks']['checks_passed']}/{summary['static_checks']['checks_total']})"
+        )
+        print(f"overall (all sources): {report['overall']}")
     else:
         print(json.dumps(report, indent=2))
     return 0 if report["overall"] == "PASS" else 1
