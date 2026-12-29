@@ -1,7 +1,11 @@
+from pathlib import Path
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from src.main import app
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.asyncio
@@ -48,3 +52,11 @@ async def test_version_endpoint_returns_unknown_without_commit_env(monkeypatch):
         health = await client.get("/health")
         assert health.status_code == 200
         assert health.json() == {"status": "ok", "version": "1.0.0"}
+
+
+def test_render_image_embeds_github_sha():
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    workflow = (ROOT / ".github/workflows/render-image.yml").read_text()
+    assert "ARG GITHUB_SHA=unknown" in dockerfile
+    assert "ENV GITHUB_SHA=${GITHUB_SHA}" in dockerfile
+    assert "GITHUB_SHA=${{ github.sha }}" in workflow

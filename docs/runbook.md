@@ -28,8 +28,8 @@ Push to `main` runs `.github/workflows/render-image.yml`: builds the GHCR image
 Manual:
 
 ```bash
-# Trigger a redeploy of the current image
-curl -sSf -X POST "https://api.render.com/deploy/srv-d9obfaou01pc73akt160?key=1UBHLVgO49I"
+# Trigger a redeploy of the current image (RENDER_DEPLOY_HOOK_URL comes from the environment)
+curl -sSf -X POST "$RENDER_DEPLOY_HOOK_URL"
 # Check status
 ~/.local/bin/render deploys list srv-d9obfaou01pc73akt160
 ~/.local/bin/render services instances srv-d9obfaou01pc73akt160
@@ -58,10 +58,12 @@ curl -fsS https://ethiobio-api.onrender.com/readiness
 
 `GET /version` is read-only and returns only the deployed commit SHA. It reads
 `RENDER_GIT_COMMIT`, falls back to `GITHUB_SHA`, and returns `{"commit": "unknown"}`
-when neither is configured. It never exposes tokens, environment dumps, or other
-secrets. If the commit is `"unknown"` or does not match `$expected`, treat the deploy
-as unverified and inspect the Render deployment configuration/status. Existing
-`/health` and `/readiness` checks remain independent of the commit variable.
+when neither is configured. The Render image workflow passes the build commit as the
+`GITHUB_SHA` Docker build arg, so image-based deploys embed the SHA at build time.
+It never exposes tokens, environment dumps, or other secrets. If the commit is
+`"unknown"` or does not match `$expected`, treat the deploy as unverified and inspect
+the Render deployment configuration/status. Existing `/health` and `/readiness` checks
+remain independent of the commit variable.
 
 ## Rollback
 
@@ -71,7 +73,7 @@ as unverified and inspect the Render deployment configuration/status. Existing
 ~/.local/bin/render deploys list srv-d9obfaou01pc73akt160   # find previous SUCCESS deploy
 # The CLI cannot promote an old deploy; instead trigger a redeploy of the last good
 # image via the deploy hook, or roll back in the Render dashboard (Deploys → ⋮ → Rollback)
-curl -sSf -X POST "https://api.render.com/deploy/srv-d9obfaou01pc73akt160?key=1UBHLVgO49I"
+curl -sSf -X POST "$RENDER_DEPLOY_HOOK_URL"
 ```
 
 Vercel:
@@ -173,7 +175,7 @@ curl -m 15 https://ethiobio-api.onrender.com/liveness
 1. If the service is sleeping: wait 10-15s for cold start, UptimeRobot pings every 5 min
 2. If crash-looping / no instance: check `render services instances srv-d9obfaou01pc73akt160 -o json` for `[]` and look for `oomKilled` in service events (see [API OOM crash loop](#api-oom-crash-loop))
 3. If crashed: trigger a redeploy via the deploy hook:
-   `curl -sSf -X POST "https://api.render.com/deploy/srv-d9obfaou01pc73akt160?key=1UBHLVgO49I"` (or `render services update srv-d9obfaou01pc73akt160 --plan free`)
+   `curl -sSf -X POST "$RENDER_DEPLOY_HOOK_URL"` (or `render services update srv-d9obfaou01pc73akt160 --plan free`)
 4. If the token is revoked: update `TELEGRAM_BOT_TOKEN` in Render env vars
 
 ### API OOM crash loop
@@ -183,7 +185,7 @@ curl -m 15 https://ethiobio-api.onrender.com/liveness
 **Triage:**
 ```bash
 # Instance kill reason (oomKilled = memory limit hit)
-curl -sS -H "Authorization: Bearer rnd_NBhFYIhsnL9p9tqpDaggAytb38UN" \
+curl -sS -H "Authorization: Bearer $RENDER_API_KEY" \
   "https://api.render.com/v1/services/srv-d9obfaou01pc73akt160/events?limit=20"
 render logs -r srv-d9obfaou01pc73akt160 --limit 80
 ```

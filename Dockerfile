@@ -28,6 +28,8 @@ ENV FASTEMBED_CACHE_PATH=/app/cache/fastembed
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/all-MiniLM-L6-v2')"
 
 COPY . .
+ARG GITHUB_SHA=unknown
+ENV GITHUB_SHA=${GITHUB_SHA}
 RUN find /app -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 RUN echo "BUILD_CACHE_BUST=2026-08-05-3"
 
