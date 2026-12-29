@@ -380,6 +380,7 @@ Key environment variables (see `.env.example` for full list):
 | GET | `/health/modules` | Per-module health (guardrails, eval) |
 | GET | `/liveness` | Process liveness check |
 | GET | `/readiness` | External dependency readiness (DB, Redis, Ollama) |
+| GET | `/version` | Deployed Git commit SHA (read-only) |
 | GET | `/metrics` | Prometheus-format metrics |
 | GET | `/ping` | Ping |
 | POST | `/echo` | Echo (debug) |
