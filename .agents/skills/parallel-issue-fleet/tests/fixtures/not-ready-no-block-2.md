@@ -1,0 +1,1 @@
+`todo list` currently hides completed tasks. Add a `--all` flag that includes them, and keep the current behavior when the flag is absent. Completed tasks should be marked in the output so they are distinguishable. Add tests for both paths.
