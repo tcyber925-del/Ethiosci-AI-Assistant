@@ -49,10 +49,11 @@ After a production deploy, confirm the running API reports the expected `main` c
 ```bash
 git fetch origin main --quiet
 expected=$(git rev-parse origin/main)
-curl -sS https://ethiobio-api.onrender.com/version
-# expect HTTP 200 with {"commit":"<expected SHA>"}
-curl -sS -o /dev/null -w "%{http_code}\n" https://ethiobio-api.onrender.com/health
-curl -sS https://ethiobio-api.onrender.com/readiness
+version_json=$(curl -fsS https://ethiobio-api.onrender.com/version)
+echo "$version_json"
+test "$version_json" = "{\"commit\":\"$expected\"}"
+curl -fsS -o /dev/null https://ethiobio-api.onrender.com/health
+curl -fsS https://ethiobio-api.onrender.com/readiness
 ```
 
 `GET /version` is read-only and returns only the deployed commit SHA. It reads

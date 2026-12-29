@@ -3,7 +3,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.config import settings
+from src.guardrails.input.middleware import SKIP_PATHS
 from src.guardrails.input.rate_limiter import TieredRateLimiter
+
+
+def test_version_skips_rate_limit():
+    assert "/version" in SKIP_PATHS
 
 
 @pytest.mark.asyncio

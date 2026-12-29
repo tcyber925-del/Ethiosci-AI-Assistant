@@ -8,7 +8,7 @@ from src.guardrails.input.rate_limiter import TieredRateLimiter
 logger = structlog.get_logger()
 
 
-SKIP_PATHS = frozenset({"/health", "/liveness", "/readiness", "/metrics", "/ping"})
+SKIP_PATHS = frozenset({"/health", "/liveness", "/readiness", "/metrics", "/ping", "/version"})
 
 
 def add_rate_limit_middleware(app: FastAPI, redis_url: str):
