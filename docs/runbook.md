@@ -42,6 +42,26 @@ vercel --prod                    # deploy from repo root (project rootDirectory=
 vercel env add NEXT_PUBLIC_API_URL   # set https://ethiobio-api.onrender.com
 ```
 
+### Post-deploy verification
+
+After a production deploy, confirm the running API reports the expected `main` commit:
+
+```bash
+git fetch origin main --quiet
+expected=$(git rev-parse origin/main)
+curl -sS https://ethiobio-api.onrender.com/version
+# expect HTTP 200 with {"commit":"<expected SHA>"}
+curl -sS -o /dev/null -w "%{http_code}\n" https://ethiobio-api.onrender.com/health
+curl -sS https://ethiobio-api.onrender.com/readiness
+```
+
+`GET /version` is read-only and returns only the deployed commit SHA. It reads
+`RENDER_GIT_COMMIT`, falls back to `GITHUB_SHA`, and returns `{"commit": "unknown"}`
+when neither is configured. It never exposes tokens, environment dumps, or other
+secrets. If the commit is `"unknown"` or does not match `$expected`, treat the deploy
+as unverified and inspect the Render deployment configuration/status. Existing
+`/health` and `/readiness` checks remain independent of the commit variable.
+
 ## Rollback
 
 ### Render (API)
