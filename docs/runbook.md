@@ -58,10 +58,12 @@ curl -fsS https://ethiobio-api.onrender.com/readiness
 
 `GET /version` is read-only and returns only the deployed commit SHA. It reads
 `RENDER_GIT_COMMIT`, falls back to `GITHUB_SHA`, and returns `{"commit": "unknown"}`
-when neither is configured. It never exposes tokens, environment dumps, or other
-secrets. If the commit is `"unknown"` or does not match `$expected`, treat the deploy
-as unverified and inspect the Render deployment configuration/status. Existing
-`/health` and `/readiness` checks remain independent of the commit variable.
+when neither is configured. The Render image workflow passes the build commit as the
+`GITHUB_SHA` Docker build arg, so image-based deploys embed the SHA at build time.
+It never exposes tokens, environment dumps, or other secrets. If the commit is
+`"unknown"` or does not match `$expected`, treat the deploy as unverified and inspect
+the Render deployment configuration/status. Existing `/health` and `/readiness` checks
+remain independent of the commit variable.
 
 ## Rollback
 
